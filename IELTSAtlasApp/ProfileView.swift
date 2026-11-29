@@ -9,6 +9,15 @@ struct ProfileView: View {
     @State private var showClearConfirm = false
     @State private var exportDocument: RecordsDocument?
     @State private var statusMessage: String?
+    @AppStorage("readingFontSize") private var fontSizeRaw: String = ReadingFontSize.standard.rawValue
+
+    /// Binding for the font-size picker (the stored value is a string).
+    private var fontSizeBinding: Binding<ReadingFontSize> {
+        Binding(
+            get: { ReadingFontSize.from(rawValue: fontSizeRaw) },
+            set: { fontSizeRaw = $0.rawValue }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -16,6 +25,16 @@ struct ProfileView: View {
                 Section("关于") {
                     LabeledContent("应用", value: "IELTS Atlas（原生版）")
                     Text("本题库仅供个人学习使用，请勿公开传播。")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                Section("阅读设置") {
+                    Picker("字体大小", selection: fontSizeBinding) {
+                        ForEach(ReadingFontSize.allCases) { size in
+                            Text(size.label).tag(size)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("调整文章与题目的字号，立即生效。")
                         .font(.caption).foregroundColor(.secondary)
                 }
                 Section("练习记录") {
@@ -33,7 +52,7 @@ struct ProfileView: View {
                     }
                 }
                 Section("说明") {
-                    Text("不含听力（上游听力为空壳），不含 PDF 功能。计时：单篇 60 分钟倒计时，到时可继续作答；套题三篇共享 60 分钟，到时自动提交当前篇。")
+                    Text("不含听力（上游听力为空壳），不含 PDF 功能。计时：单篇正向计时，从 00:00 开始，超过 20 分钟时间变红；套题三篇共享 60 分钟倒计时，到时自动提交当前篇。")
                         .font(.caption).foregroundColor(.secondary)
                 }
             }

@@ -130,6 +130,17 @@ struct SelectableTextView: UIViewRepresentable {
         tv.text = text
         tv.delegate = context.coordinator
         context.coordinator.textView = tv
+        // An explicit long-press recognizer is the lookup trigger. The
+        // text view's built-in long-press selection (reported via
+        // textViewDidChangeSelection) never fired on device, so the
+        // dictionary popup never appeared at all. This recognizer reads
+        // the word at the touch point directly and reports it, so it does
+        // not depend on the selection ever changing. Its
+        // cancelsTouchesInView (UIKit default true) cancels the touch for
+        // the row Button the text sits inside, so a long-press does not
+        // also select the option / open the picker.
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        tv.addGestureRecognizer(longPress)
         return tv
     }
 
@@ -144,9 +155,44 @@ struct SelectableTextView: UIViewRepresentable {
         var onWordSelected: ((String) -> Void)?
         weak var textView: UITextView?
         private var lastReportedRange: NSRange?
+        private var lastReportedWord: String?
+        private var lastReportedAt: Date?
 
         init(onWordSelected: ((String) -> Void)?) {
             self.onWordSelected = onWordSelected
+        }
+
+        /// Report a word once: the long-press recognizer and the
+        /// selection-change fallback can both fire for one press, and
+        /// reporting the same word twice would re-present the popup.
+        private func reportWord(_ word: String) {
+            let clean = word.trimmingCharacters(in: .punctuationCharacters)
+            guard !clean.isEmpty else { return }
+            if clean == lastReportedWord,
+               let at = lastReportedAt, Date().timeIntervalSince(at) < 1.0 { return }
+            lastReportedWord = clean
+            lastReportedAt = Date()
+            onWordSelected?(clean)
+        }
+
+        /// The long-press trigger: read the word at the touch point
+        /// directly (tokenizer word range around the nearest character),
+        /// so lookup does not depend on the text view's selection ever
+        /// changing.
+        @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            guard recognizer.state == .began, let tv = textView else { return }
+            let point = recognizer.location(in: tv)
+            guard let position = tv.closestPosition(to: point) else { return }
+            let tokenizer = tv.tokenizer
+            let wordRange = tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .forward)
+                ?? tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .backward)
+            guard let range = wordRange, let word = tv.text(in: range) else { return }
+            reportWord(word)
+            // Clear any selection the built-in text interaction made, so
+            // the word is not left highlighted after the popup closes.
+            DispatchQueue.main.async {
+                tv.selectedRange = NSRange(location: 0, length: 0)
+            }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -158,10 +204,8 @@ struct SelectableTextView: UIViewRepresentable {
             guard let text = textView.text as NSString?,
                   range.location + range.length <= text.length else { return }
             let word = text.substring(with: range)
-                .trimmingCharacters(in: .punctuationCharacters)
-            guard !word.isEmpty else { return }
             lastReportedRange = range
-            onWordSelected?(word)
+            reportWord(word)
             // Clear the highlight so the word is not left selected (and so
             // long-pressing the same word again still reports it).
             DispatchQueue.main.async {
@@ -248,18 +292,19 @@ struct ReaderView: View {
     /// the two alerts after it in the modifier chain).
     @State private var activeAlert: ReaderAlert?
     @State private var wordHighlights: Set<String> = []  // "paraIndex:wordIndex", persisted per exam
-    @State private var remainingSeconds = 3600
+    /// Single-reading timer counts UP from 00:00 (elapsed time); it turns
+    /// red after 20 minutes. Suite mode keeps the 60-minute countdown
+    /// (SuiteSession.remainingSeconds) and auto-submits at zero.
+    @State private var elapsedSeconds = 0
     @State private var isPaused = false
     @State private var showScore = false
     @State private var scoreResults: [QuestionResult] = []
 
     /// The single alert this screen can show (see activeAlert).
     private enum ReaderAlert: Identifiable {
-        case expiry
         case submitConfirm
         var id: String {
             switch self {
-            case .expiry: return "expiry"
             case .submitConfirm: return "submitConfirm"
             }
         }
@@ -282,10 +327,15 @@ struct ReaderView: View {
     private var suiteSession: SuiteSession? { if case .suite(let s, _) = context { return s }; return nil }
 
     private var timerText: String {
-        let s = suiteSession?.remainingSeconds ?? remainingSeconds
+        let s = suiteSession?.remainingSeconds ?? elapsedSeconds
         return String(format: "%02d:%02d", s / 60, s % 60)
     }
-    private var timerIsLow: Bool { (suiteSession?.remainingSeconds ?? remainingSeconds) <= 300 }
+    /// Red when the time is running out (suite: last 5 minutes of the
+    /// 60-minute countdown) or over the 20-minute mark (single: count-up).
+    private var timerIsLow: Bool {
+        if let session = suiteSession { return session.remainingSeconds <= 300 }
+        return elapsedSeconds > 1200
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -334,21 +384,6 @@ struct ReaderView: View {
         }
         .alert(item: $activeAlert) { alert in
             switch alert {
-            case .expiry:
-                if suiteSession == nil {
-                    return Alert(
-                        title: Text("时间到"),
-                        message: Text("60 分钟已到。你可以现在提交，也可以继续作答。"),
-                        primaryButton: .default(Text("提交")) { submit() },
-                        secondaryButton: .cancel(Text("继续作答"))
-                    )
-                } else {
-                    return Alert(
-                        title: Text("时间到"),
-                        message: Text("60 分钟已到，本篇将自动提交。"),
-                        dismissButton: .default(Text("提交")) { submit() }
-                    )
-                }
             case .submitConfirm:
                 return Alert(
                     title: Text("提交答案？"),
@@ -493,7 +528,12 @@ struct ReaderView: View {
                     }
                 }
                 .padding()
+                // The panel must stay opaque even where the question list
+                // is shorter than the panel: the ScrollView's empty area
+                // below the last row used to show the passage through it.
+                .background(Color(.systemBackground))
             }
+            .background(Color(.systemBackground))
         }
         .frame(height: screenHeight * panelHeightFraction)
         .background(Color(.systemBackground))
@@ -596,17 +636,15 @@ struct ReaderView: View {
             }
             return
         }
+        // Single mode counts UP from 00:00 with no limit; the display
+        // just turns red after 20 minutes (see timerIsLow).
         if isPaused { return }
-        if remainingSeconds > 0 { remainingSeconds -= 1 }
-        if remainingSeconds == 0 && !timerExpiredHandled {
-            timerExpiredHandled = true
-            activeAlert = .expiry   // single mode: warn, do not force submit
-        }
+        elapsedSeconds += 1
     }
 
     private func submit() {
         let results = Scorer.score(exam: exam, answers: answers)
-        let elapsed = suiteSession.map { $0.elapsedSeconds } ?? (3600 - remainingSeconds)
+        let elapsed = suiteSession.map { $0.elapsedSeconds } ?? elapsedSeconds
         switch context {
         case .single(let onSubmit):
             scoreResults = results
@@ -755,6 +793,8 @@ struct GroupQuestionsView: View {
                                 SelectableTextView(text: option.displayText, font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
                                 Spacer()
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(isReview)
@@ -792,6 +832,8 @@ struct GroupQuestionsView: View {
                         SelectableTextView(text: option.displayText, font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
                         Spacer()
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isReview)
@@ -837,6 +879,10 @@ struct GroupQuestionsView: View {
                     // chevron — opens the picker. The stem sits inside the
                     // Button: long-press a word for Look Up (the text
                     // view's own long-press cancels the Button tap).
+                    // .contentShape(Rectangle()) is what makes the blank
+                    // middle (the Spacer) tappable at all: without it a
+                    // Button only responds on its visible subviews, so the
+                    // empty stretch between the text and the chevron was dead.
                     Button { if !isReview { toggleAssign(item.questionId) } } label: {
                         HStack(alignment: .top) {
                             Text("\(item.displayNumber).").fontWeight(.semibold)
@@ -856,6 +902,8 @@ struct GroupQuestionsView: View {
                             Spacer()
                             Image(systemName: "chevron.down").foregroundColor(.secondary)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(isReview)
