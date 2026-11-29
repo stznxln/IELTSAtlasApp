@@ -21,6 +21,7 @@
 		222222222222222222222412 /* RecordsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222312 /* RecordsView.swift */; };
 		222222222222222222222413 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222313 /* ProfileView.swift */; };
 		222222222222222222222451 /* Exams.json in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222351 /* Exams.json */; };
+		222222222222222222222456 /* Dictionary.json in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222414 /* Dictionary.json */; };
 		222222222222222222222452 /* p2-high-134-roller-coaster-diagram.png in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222352 /* p2-high-134-roller-coaster-diagram.png */; };
 		222222222222222222222453 /* p3-high-156-elephant-communication.png in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222353 /* p3-high-156-elephant-communication.png */; };
 		222222222222222222222454 /* p3-low-175-termite-mound-diagram.png in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222354 /* p3-low-175-termite-mound-diagram.png */; };
@@ -43,6 +44,7 @@
 		222222222222222222222312 /* RecordsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordsView.swift; sourceTree = "<group>"; };
 		222222222222222222222313 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 		222222222222222222222351 /* Exams.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Exams.json; sourceTree = "<group>"; };
+		222222222222222222222414 /* Dictionary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Dictionary.json; sourceTree = "<group>"; };
 		222222222222222222222352 /* p2-high-134-roller-coaster-diagram.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = p2-high-134-roller-coaster-diagram.png; sourceTree = "<group>"; };
 		222222222222222222222353 /* p3-high-156-elephant-communication.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = p3-high-156-elephant-communication.png; sourceTree = "<group>"; };
 		222222222222222222222354 /* p3-low-175-termite-mound-diagram.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = p3-low-175-termite-mound-diagram.png; sourceTree = "<group>"; };
@@ -85,6 +87,7 @@
 				222222222222222222222312 /* RecordsView.swift */,
 				222222222222222222222313 /* ProfileView.swift */,
 				222222222222222222222351 /* Exams.json */,
+				222222222222222222222414 /* Dictionary.json */,
 				222222222222222222222226 /* Media */,
 			);
 			path = IELTSAtlasApp;
@@ -168,6 +171,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				222222222222222222222451 /* Exams.json in Resources */,
+				222222222222222222222456 /* Dictionary.json in Resources */,
 				222222222222222222222452 /* p2-high-134-roller-coaster-diagram.png in Resources */,
 				222222222222222222222453 /* p3-high-156-elephant-communication.png in Resources */,
 				222222222222222222222454 /* p3-low-175-termite-mound-diagram.png in Resources */,
