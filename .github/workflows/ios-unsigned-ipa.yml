@@ -1,0 +1,107 @@
+# Unsigned iOS IPA build on cloud macOS (GitHub Actions)
+# ---------------------------------------------------------------------------
+# IELTS Atlas app: a SwiftUI + WKWebView shell around the upstream
+# IELTS Atlas static web app (sallowayma-git/IELTS-practice, v0.6.3.2).
+# The web content is NOT committed to this repo: the workflow downloads the
+# official release ZIP, verifies its SHA-256, unzips it into
+# IELTSAtlasApp/Web, and the "Bundle IELTS Web" build phase copies that
+# folder into the .app bundle.
+#
+# How to use:
+#   1. Push this repo to GitHub (public repos build free on macOS runners).
+#   2. Push, or run manually from Actions -> "Build unsigned IPA" ->
+#      Run workflow. Download the `unsigned-ipa` artifact when it finishes.
+#   3. Sign the unsigned .ipa yourself (e.g. AltStore / SideStore /
+#      TrollStore / a personal developer certificate) and install it.
+#
+# Notes / limits:
+# - This builds WITHOUT signing (CODE_SIGNING_ALLOWED=NO). The .ipa will
+#   NOT install as-is; sign it yourself afterwards.
+# - Xcode 16.4 is required: Xcode 16.2's iOS 18.2 SDK has no matching
+#   simulator runtime on the macos-15 runner, which breaks the build
+#   (actool error). The workflow falls back to the first Xcode found if
+#   16.4 is not installed on the runner.
+# - The project intentionally has no Assets.xcassets / app icon in v1:
+#   including an asset catalog previously broke cloud builds via actool.
+# ---------------------------------------------------------------------------
+
+name: Build unsigned IPA
+
+on:
+  push:
+  workflow_dispatch:   # manual run from the Actions tab
+
+env:
+  PROJECT_OR_WORKSPACE: "IELTSAtlasApp.xcodeproj"
+  SCHEME: "IELTSAtlasApp"
+  CONFIGURATION: "Release"
+  IELTS_VERSION: "0.6.3.2"
+  # SHA-256 of the official release ZIP, verified 2026-11-29 against the
+  # SHA256SUMS file published with the release:
+  # https://github.com/sallowayma-git/IELTS-practice/releases/download/v0.6.3.2/SHA256SUMS
+  IELTS_ZIP_SHA256: "de7eec1eac39db19ba03d3ee2a9e30dad7a46b81efdec3cc4dbe5fa5eac5a5b6"
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          ls /Applications | grep -i xcode
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer || \
+            sudo xcode-select -s $(ls -d /Applications/Xcode*.app | head -n 1)/Contents/Developer
+          xcodebuild -version
+
+      - name: Download IELTS web (official release v0.6.3.2)
+        run: |
+          set -e
+          cd "$GITHUB_WORKSPACE"
+          curl -L -o /tmp/ielts-practice.zip \
+            "https://github.com/sallowayma-git/IELTS-practice/releases/download/v${IELTS_VERSION}/ielts-practice-${IELTS_VERSION}.zip"
+          echo "${IELTS_ZIP_SHA256}  /tmp/ielts-practice.zip" | shasum -a 256 -c -
+          rm -rf IELTSAtlasApp/Web
+          mkdir -p IELTSAtlasApp/Web
+          unzip -q /tmp/ielts-practice.zip -d IELTSAtlasApp/Web-tmp
+          # The ZIP extracts to its top-level files directly (index.html at
+          # the archive root), so move the contents into IELTSAtlasApp/Web.
+          mv IELTSAtlasApp/Web-tmp/* IELTSAtlasApp/Web/
+          rmdir IELTSAtlasApp/Web-tmp
+          rm -f /tmp/ielts-practice.zip
+          test -f IELTSAtlasApp/Web/index.html
+          echo "Web files: $(find IELTSAtlasApp/Web -type f | wc -l)"
+
+      - name: Build .app (unsigned)
+        run: |
+          set -e
+          xcodebuild -project "$PROJECT_OR_WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned .ipa
+        run: |
+          set -e
+          APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "IELTSAtlasApp.app" -type d \
+            -path "*Build/Products/$CONFIGURATION-iphoneos/*" | head -n 1)
+          echo "Found .app: $APP_PATH"
+          test -n "$APP_PATH"
+          test -f "$APP_PATH/Web/index.html"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          IPA_NAME="IELTSAtlasApp.ipa"
+          zip -r "$IPA_NAME" Payload
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+          ls -lh "$IPA_NAME"
+
+      - name: Upload unsigned .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipa
+          path: ${{ env.IPA_NAME }}
+          if-no-files-found: error
