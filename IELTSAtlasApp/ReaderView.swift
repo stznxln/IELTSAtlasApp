@@ -393,9 +393,6 @@ struct ReaderView: View {
         // frame down to the screen edge.
         .ignoresSafeArea(edges: .bottom)
         .navigationBarBackButtonHidden(true)
-        // Never hide the status bar, in portrait or landscape: the top
-        // must always leave room for it.
-        .statusBar(hidden: false)
         // The library uses a large title; without .inline this screen would
         // inherit it, leaving a blank band under the toolbar that only
         // closes up once the passage is scrolled.
@@ -589,9 +586,11 @@ struct ReaderView: View {
             }
         }
         .frame(height: screenHeight * panelHeightFraction)
-        // Solid panel background again (the v14 translucent material is
-        // reverted at the user's request).
-        .background(Color(.systemBackground))
+        // No background on the panel frame itself: the solid background
+        // added in v12 is reverted, so the panel is transparent and the
+        // passage shows through behind the questions. Each question card
+        // keeps its own lightly tinted background, so the questions stay
+        // readable.
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .shadow(radius: 12)
     }

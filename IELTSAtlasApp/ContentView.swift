@@ -50,8 +50,5 @@ struct ContentView: View {
         }
         // The font size chosen on the Profile page.
         .dynamicTypeSize(ReadingFontSize.from(rawValue: fontSizeRaw).dynamicTypeSize)
-        // Never hide the status bar: in landscape it must stay visible
-        // with space reserved for it at the top.
-        .statusBar(hidden: false)
     }
 }
