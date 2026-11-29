@@ -10,6 +10,12 @@ import UIKit
 /// are the same as before.
 final class StatusBarVisibleHostingController<Content: View>: UIHostingController<Content> {
     override var prefersStatusBarHidden: Bool { false }
+    /// Do not forward status-bar visibility to a child controller (the
+    /// TabView / NavigationStack chain): the system would then ask the
+    /// deepest controller, whose SwiftUI .statusBar preference did not
+    /// bring the bar back in landscape. Returning nil makes the system
+    /// use this controller's own prefersStatusBarHidden (false) instead.
+    override var childForStatusBarHidden: UIViewController? { nil }
 }
 
 /// Root view that hosts the whole app inside the status-bar-visible
