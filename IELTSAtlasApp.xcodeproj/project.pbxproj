@@ -10,6 +10,12 @@
 		222222222222222222222212 /* IELTSAtlasApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222207 /* IELTSAtlasApp.swift */; };
 		222222222222222222222213 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222208 /* ContentView.swift */; };
 		222222222222222222222214 /* AtlasWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222209 /* AtlasWebView.swift */; };
+		222222222222222222222236 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222230 /* AppState.swift */; };
+		222222222222222222222237 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222231 /* LibraryStore.swift */; };
+		222222222222222222222238 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222232 /* LibraryView.swift */; };
+		222222222222222222222239 /* SiteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222233 /* SiteView.swift */; };
+		222222222222222222222240 /* RecordsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222234 /* RecordsView.swift */; };
+		222222222222222222222241 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222235 /* ProfileView.swift */; };
 		222222222222222222222215 /* mobile-adapter.js in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222210 /* mobile-adapter.js */; };
 		222222222222222222222216 /* mobile-adapter.css in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222211 /* mobile-adapter.css */; };
 /* End PBXBuildFile section */
@@ -19,6 +25,12 @@
 		222222222222222222222207 /* IELTSAtlasApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IELTSAtlasApp.swift; sourceTree = "<group>"; };
 		222222222222222222222208 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		222222222222222222222209 /* AtlasWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasWebView.swift; sourceTree = "<group>"; };
+		222222222222222222222230 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		222222222222222222222231 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
+		222222222222222222222232 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		222222222222222222222233 /* SiteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteView.swift; sourceTree = "<group>"; };
+		222222222222222222222234 /* RecordsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordsView.swift; sourceTree = "<group>"; };
+		222222222222222222222235 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 		222222222222222222222210 /* mobile-adapter.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = mobile-adapter.js; sourceTree = "<group>"; };
 		222222222222222222222211 /* mobile-adapter.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = mobile-adapter.css; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -48,6 +60,12 @@
 				222222222222222222222207 /* IELTSAtlasApp.swift */,
 				222222222222222222222208 /* ContentView.swift */,
 				222222222222222222222209 /* AtlasWebView.swift */,
+				222222222222222222222230 /* AppState.swift */,
+				222222222222222222222231 /* LibraryStore.swift */,
+				222222222222222222222232 /* LibraryView.swift */,
+				222222222222222222222233 /* SiteView.swift */,
+				222222222222222222222234 /* RecordsView.swift */,
+				222222222222222222222235 /* ProfileView.swift */,
 				222222222222222222222226 /* Resources */,
 			);
 			path = IELTSAtlasApp;
@@ -161,6 +179,12 @@
 				222222222222222222222212 /* IELTSAtlasApp.swift in Sources */,
 				222222222222222222222213 /* ContentView.swift in Sources */,
 				222222222222222222222214 /* AtlasWebView.swift in Sources */,
+				222222222222222222222236 /* AppState.swift in Sources */,
+				222222222222222222222237 /* LibraryStore.swift in Sources */,
+				222222222222222222222238 /* LibraryView.swift in Sources */,
+				222222222222222222222239 /* SiteView.swift in Sources */,
+				222222222222222222222240 /* RecordsView.swift in Sources */,
+				222222222222222222222241 /* ProfileView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
