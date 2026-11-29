@@ -177,7 +177,7 @@ struct ReaderView: View {
 
     private func paragraphView(_ para: Paragraph, index: Int) -> some View {
         let paraId = para.letter ?? "p\(index)"
-        Group {
+        return Group {
             if para.role == "subhead" {
                 Text(para.text).font(.headline).padding(.top, 6)
             } else if let letter = para.letter {
