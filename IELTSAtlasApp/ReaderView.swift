@@ -1,9 +1,12 @@
 // ReaderView.swift — the core reading screen.
 // In-hierarchy view (pushed on the navigation stack, never a modal):
-// fullscreen native passage. Tapping the passage opens the questions as a
-// sheet; tapping a question number in the sheet jumps back to the passage.
-// Double-tap a word in the passage to toggle a yellow highlight mark
-// (persisted per exam); double-tap again to clear it.
+// fullscreen native passage + a bottom questions panel (not a modal sheet,
+// so the passage above the panel stays scrollable, tappable and
+// double-tappable). Only dragging the panel's header resizes it; scrolling
+// the questions never does. Question text is selectable: long-press a word
+// for the system Look Up (dictionary). Double-tap a word in the passage to
+// toggle a yellow highlight mark (persisted per exam); double-tap again to
+// clear it.
 import SwiftUI
 import UIKit
 
@@ -79,6 +82,8 @@ struct ReaderView: View {
 
     @State private var answers: [String: [String]] = [:]
     @State private var showQuestions = false
+    @State private var panelHeightFraction: CGFloat = 0.55  // questions panel height, fraction of screen
+    @State private var dragBaseFraction: CGFloat = 0.55     // panel height when the current header drag started
     @State private var wordHighlights: Set<String> = []  // "paraIndex:wordIndex", persisted per exam
     @State private var remainingSeconds = 3600
     @State private var isPaused = false
@@ -107,9 +112,16 @@ struct ReaderView: View {
     private var timerIsLow: Bool { (suiteSession?.remainingSeconds ?? remainingSeconds) <= 300 }
 
     var body: some View {
-        ZStack {
-            passageView
-            if showScore { scoreOverlay }
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                passageView
+                if showQuestions && !showScore {
+                    questionsPanel(screenHeight: geo.size.height)
+                        .transition(.move(edge: .bottom))
+                }
+                if showScore { scoreOverlay }
+            }
+            .animation(.easeInOut, value: showQuestions)
         }
         .navigationBarBackButtonHidden(true)
         .toolbar {
@@ -132,7 +144,6 @@ struct ReaderView: View {
                 }
             }
         }
-        .sheet(isPresented: $showQuestions) { questionsSheet }
         .onAppear { onAppear() }
         .onReceive(ticker) { _ in tick() }
         .alert("时间到", isPresented: $showExpiryAlert) {
@@ -229,20 +240,25 @@ struct ReaderView: View {
         UserDefaults.standard.set(Array(wordHighlights).sorted(), forKey: wordHighlightsKey)
     }
 
-    // MARK: - Questions sheet (tap the passage, or the 题目 button, to open)
+    // MARK: - Questions panel (bottom panel, not a modal sheet, so the
+    // passage above it stays scrollable, tappable and double-tappable)
 
-    private var questionsSheet: some View {
+    private func questionsPanel(screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("题目").font(.headline)
-                Spacer()
-                Text("\(answeredCount)/\(exam.questionCount) 已答")
-                    .font(.caption).foregroundColor(.secondary)
-                Button { showQuestions = false } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+            VStack(spacing: 0) {
+                Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 8)
+                HStack {
+                    Text("题目").font(.headline)
+                    Spacer()
+                    Text("\(answeredCount)/\(exam.questionCount) 已答")
+                        .font(.caption).foregroundColor(.secondary)
+                    Button { showQuestions = false } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                    }
                 }
+                .padding(.horizontal).padding(.top, 6)
             }
-            .padding(.horizontal).padding(.top, 12)
+            .gesture(panelResizeGesture(screenHeight: screenHeight))
             questionNumberBar
             Divider()
             ScrollView {
@@ -256,10 +272,30 @@ struct ReaderView: View {
                     Color.clear.frame(height: 40)
                 }
                 .padding()
+                .textSelection(.enabled)
             }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .frame(height: screenHeight * panelHeightFraction)
+        .background(Color(.systemBackground))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
+        .shadow(radius: 12)
+    }
+
+    /// Only the panel header drag resizes the panel; scrolling the questions
+    /// inside never does. Snaps to 35% / 55% / 92% of the screen height.
+    private func panelResizeGesture(screenHeight: CGFloat) -> some Gesture {
+        DragGesture()
+            .onChanged { value in
+                let delta = -value.translation.height / screenHeight
+                panelHeightFraction = min(0.92, max(0.35, dragBaseFraction + delta))
+            }
+            .onEnded { _ in
+                let detents: [CGFloat] = [0.35, 0.55, 0.92]
+                if let nearest = detents.min(by: { abs($0 - panelHeightFraction) < abs($1 - panelHeightFraction) }) {
+                    withAnimation { panelHeightFraction = nearest }
+                }
+                dragBaseFraction = panelHeightFraction
+            }
     }
 
     private var questionNumberBar: some View {
