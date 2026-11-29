@@ -16,6 +16,15 @@ final class StatusBarVisibleHostingController<Content: View>: UIHostingControlle
     /// bring the bar back in landscape. Returning nil makes the system
     /// use this controller's own prefersStatusBarHidden (false) instead.
     override var childForStatusBarHidden: UIViewController? { nil }
+    /// Re-ask for the status bar whenever the interface rotates: the
+    /// system can otherwise keep the landscape (compact-height) decision
+    /// it made at launch, even though prefersStatusBarHidden is false.
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { _ in
+            self.setNeedsStatusBarAppearanceUpdate()
+        })
+    }
 }
 
 /// Root view that hosts the whole app inside the status-bar-visible

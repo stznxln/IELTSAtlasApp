@@ -579,13 +579,19 @@ struct ReaderView: View {
                     }
                 }
                 .padding()
+                // The panel reaches the very bottom edge of the screen, so
+                // the last row needs room to scroll fully into view above
+                // the home-indicator strip: without this bottom padding
+                // the last row (e.g. the 点此选择 under Paragraph A) sits
+                // half below the visible area and is covered by the
+                // panel's bottom edge.
+                .padding(.bottom, 40)
             }
         }
         .frame(height: screenHeight * panelHeightFraction)
-        // Not a solid colour: a translucent material, so the panel is a
-        // light blurred sheet rather than a solid white block. (The
-        // questions themselves sit on their own lightly tinted cards.)
-        .background(.regularMaterial)
+        // Solid panel background again (the v14 translucent material is
+        // reverted at the user's request).
+        .background(Color(.systemBackground))
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .shadow(radius: 12)
     }
