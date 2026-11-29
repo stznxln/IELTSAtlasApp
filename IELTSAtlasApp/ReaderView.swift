@@ -511,6 +511,15 @@ struct ReaderView: View {
                             toggleWordHighlight(paraIndex: paraIndex, wordIndex: wordIndex)
                         }
                     )
+                    // Long-press a passage word for the dictionary popup.
+                    // (The questions already had this via the text view's
+                    // long-press recognizer; the passage words are plain
+                    // Text, so they need their own long-press here.)
+                    // A long-press is not a tap, so it does not also open
+                    // the questions panel or toggle the highlight.
+                    .onLongPressGesture(minimumDuration: 0.5) {
+                        lookupRequest = LookupRequest(word: word)
+                    }
                 Text(" ")
             }
         }
@@ -573,7 +582,10 @@ struct ReaderView: View {
             }
         }
         .frame(height: screenHeight * panelHeightFraction)
-        .background(Color(.systemBackground))
+        // Not a solid colour: a translucent material, so the panel is a
+        // light blurred sheet rather than a solid white block. (The
+        // questions themselves sit on their own lightly tinted cards.)
+        .background(.regularMaterial)
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .shadow(radius: 12)
     }

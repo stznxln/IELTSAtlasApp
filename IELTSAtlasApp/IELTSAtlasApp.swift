@@ -47,6 +47,11 @@ struct IELTSAtlasApp: App {
                     .environmentObject(dictionaryStore)
                     .onAppear { dataStore.load(); dictionaryStore.load() }
             )
+            // The status-bar preference must also be set on this outermost
+            // view: the root hosting controller reads it from here, and the
+            // TabView / NavigationStack chain below can otherwise leave
+            // the bar hidden in landscape.
+            .statusBar(hidden: false)
         }
     }
 }
