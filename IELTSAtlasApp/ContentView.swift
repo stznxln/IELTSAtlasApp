@@ -13,5 +13,8 @@ struct ContentView: View {
             ProfileView()
                 .tabItem { Label("我的", systemImage: "person") }
         }
+        // Never hide the status bar: in landscape it must stay visible
+        // with space reserved for it at the top.
+        .statusBar(hidden: false)
     }
 }

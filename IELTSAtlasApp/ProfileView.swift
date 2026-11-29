@@ -15,12 +15,7 @@ struct ProfileView: View {
             List {
                 Section("关于") {
                     LabeledContent("应用", value: "IELTS Atlas（原生版）")
-                    LabeledContent("数据版本", value: "0.6.3")
-                    LabeledContent("数据来源", value: "sallowayma-git/IELTS-practice v0.6.3.2")
-                    LabeledContent("许可证", value: "GPL-3.0")
                     Text("本题库仅供个人学习使用，请勿公开传播。")
-                        .font(.caption).foregroundColor(.secondary)
-                    Text("本应用为 100% 原生 SwiftUI 实现，运行时不联网、不加载任何网页内容。")
                         .font(.caption).foregroundColor(.secondary)
                 }
                 Section("练习记录") {

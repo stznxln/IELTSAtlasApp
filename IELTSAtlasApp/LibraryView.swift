@@ -3,6 +3,17 @@
 // done exams also offer 精读 (review) from the record.
 import SwiftUI
 
+/// A row button that fills the whole row and shows a visible pressed
+/// highlight. A plain-styled Button in a List shows no press feedback at
+/// all, so a tap felt dead even when it worked.
+struct RowPressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .background(configuration.isPressed ? Color.secondary.opacity(0.12) : Color.clear)
+    }
+}
+
 struct LibraryView: View {
     @EnvironmentObject private var dataStore: DataStore
     @EnvironmentObject private var recordStore: RecordStore
@@ -91,7 +102,12 @@ struct LibraryView: View {
     private var examList: some View {
         let exams = dataStore.filteredExams(query: query, category: categoryFilter, frequency: frequencyFilter, questionType: questionTypeFilter)
         return List(exams) { exam in
-            Button { selectedExam = exam } label: {
+            // The whole row is one Button: the label fills the row width
+            // and the press style makes the full row the hit area with a
+            // visible pressed highlight. The type tags use FlowLayout, not
+            // a horizontal ScrollView, so no subview swallows taps in its
+            // band (tapping the tags used to do nothing).
+            Button { selectedExam = exam; lightHaptic() } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(exam.title).font(.body).fontWeight(.medium)
@@ -102,14 +118,12 @@ struct LibraryView: View {
                     }
                     Text("\(exam.category) · \(exam.frequency) · 难度 \(exam.difficultyScore.map { String(format: "%.1f", $0) } ?? "未知") · \(exam.questionCount) 题")
                         .font(.caption).foregroundColor(.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(exam.questionTypes, id: \.self) { type in
-                                Text(QuestionTypeLabel.short(type))
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Color.blue.opacity(0.1)).cornerRadius(6)
-                            }
+                    FlowLayout(spacing: 6) {
+                        ForEach(exam.questionTypes, id: \.self) { type in
+                            Text(QuestionTypeLabel.short(type))
+                                .font(.caption2)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.1)).cornerRadius(6)
                         }
                     }
                     if let best = recordStore.bestScore(for: exam.examId) {
@@ -120,8 +134,9 @@ struct LibraryView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowPressButtonStyle())
         }
         .listStyle(.plain)
     }

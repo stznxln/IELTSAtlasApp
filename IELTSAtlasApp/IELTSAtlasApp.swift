@@ -5,13 +5,15 @@ import SwiftUI
 struct IELTSAtlasApp: App {
     @StateObject private var dataStore = DataStore()
     @StateObject private var recordStore = RecordStore()
+    @StateObject private var dictionaryStore = DictionaryStore()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(dataStore)
                 .environmentObject(recordStore)
-                .onAppear { dataStore.load() }
+                .environmentObject(dictionaryStore)
+                .onAppear { dataStore.load(); dictionaryStore.load() }
         }
     }
 }

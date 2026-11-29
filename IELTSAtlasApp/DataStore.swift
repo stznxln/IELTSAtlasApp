@@ -57,6 +57,75 @@ final class DataStore: ObservableObject {
     }
 }
 
+// MARK: - Bundled English dictionary (long-press lookup)
+
+/// One dictionary entry: part of speech + English definition.
+struct DictEntry: Decodable {
+    let pos: String
+    let def: String
+}
+
+/// Loads Dictionary.json (a compact English-English dictionary filtered to
+/// the words used in the exams) from the bundle on a background queue.
+/// Lookup is case-insensitive and tries simple morphological fallbacks
+/// (plurals, -ed, -ing, comparatives) so inflected forms find their base
+/// word's definitions.
+final class DictionaryStore: ObservableObject {
+    @Published private(set) var entries: [String: [DictEntry]] = [:]
+    @Published private(set) var isLoaded = false
+
+    func load() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let url = Bundle.main.url(forResource: "Dictionary", withExtension: "json"),
+                  let data = try? Data(contentsOf: url),
+                  let decoded = try? JSONDecoder().decode([String: [DictEntry]].self, from: data) else {
+                DispatchQueue.main.async { self?.isLoaded = true }
+                return
+            }
+            DispatchQueue.main.async {
+                self?.entries = decoded
+                self?.isLoaded = true
+            }
+        }
+    }
+
+    func definitions(for rawWord: String) -> [DictEntry] {
+        let word = rawWord.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        guard !word.isEmpty else { return [] }
+        if let found = entries[word] { return found }
+        for candidate in morphologicalVariants(of: word) {
+            if let found = entries[candidate] { return found }
+        }
+        return []
+    }
+
+    private func morphologicalVariants(of word: String) -> [String] {
+        var out: [String] = []
+        func add(_ s: String) { if s.count > 1 && !out.contains(s) { out.append(s) } }
+        if word.hasSuffix("ies") && word.count > 3 { add(String(word.dropLast(3)) + "y") }
+        if word.hasSuffix("es") && word.count > 2 { add(String(word.dropLast(2))) }
+        if word.hasSuffix("s") && word.count > 1 { add(String(word.dropLast(1))) }
+        if word.hasSuffix("ing") && word.count > 3 {
+            let base = String(word.dropLast(3))
+            add(base)
+            // Doubled consonant: running -> run.
+            if base.count > 1, base.last == base.dropLast().last { add(String(base.dropLast())) }
+            // Dropped e: making -> make.
+            add(base + "e")
+        }
+        if word.hasSuffix("ed") && word.count > 2 {
+            let base = String(word.dropLast(2))
+            add(base)
+            if base.count > 1, base.last == base.dropLast().last { add(String(base.dropLast())) }
+            add(base + "e")
+            add(String(word.dropLast(1)))
+        }
+        if word.hasSuffix("er") && word.count > 2 { add(String(word.dropLast(2))) }
+        if word.hasSuffix("est") && word.count > 3 { add(String(word.dropLast(3))) }
+        return out
+    }
+}
+
 // MARK: - Type labels
 
 enum QuestionTypeLabel {

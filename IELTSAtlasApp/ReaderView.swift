@@ -8,13 +8,20 @@
 // Long-press a word in the questions to look it up in the system dictionary:
 // all question text (stems, statements, options, assign stems, completion
 // text) is a selectable UITextView, so the system's own long-press selects
-// the word and offers Look Up. Tapping an option's text still selects it
-// (the tap waits for the text view's long-press to fail, so looking a word
-// up never also selects the option). Double-tap a word in the passage to
+// the word and offers Look Up. The text sits inside the row's Button, so
+// tapping anywhere in a row selects that option / opens the picker, while
+// the text view's own long-press cancels the Button tap, so looking a word
+// up never also selects it. Double-tap a word in the passage to
 // toggle a yellow highlight mark (persisted per exam);
 // double-tap again to clear it.
 import SwiftUI
 import UIKit
+
+/// Light haptic tap feedback, used for row taps and answer selections.
+/// (Top-level so both the reader and the library can use it.)
+func lightHaptic() {
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+}
 
 // MARK: - Reader context
 
@@ -77,29 +84,38 @@ struct FlowLayout: Layout {
     }
 }
 
-/// A non-editable, non-scrolling, selectable UITextView: the system-native
-/// way to look up a word. Long-press a word to select it and use the system
-/// Look Up menu (dictionary + more) — UIKit's own text interaction, which
-/// works inside a ScrollView where SwiftUI long-press gestures were
-/// swallowed by the scroll view's pan. No custom gesture, sheet or alert
-/// is involved for this text. Do NOT add SwiftUI gestures or .textSelection
-/// to the wrapper.
-/// `onTap` (optional) fires for a quick tap on the text — used by option
-/// rows so tapping the option text still selects it. The tap is a UIKit
-/// recogniser that waits for the text view's own long-press to fail, so a
-/// long-press to look a word up never also triggers the tap action.
+/// A non-editable, non-scrolling, selectable UITextView for question text.
+/// Long-press a word to look it up in the app's own bundled English
+/// dictionary: the text view's own long-press selects the word (UIKit's
+/// text interaction, which works inside a ScrollView where SwiftUI
+/// long-press gestures were swallowed by the scroll view's pan), the system
+/// edit menu is suppressed, and the selected word is reported through
+/// `onWordSelected` so the reader can show its English definition in a
+/// small popup. The system Look Up menu is deliberately NOT used: it needs
+/// a downloaded system dictionary and never appeared reliably. Tapping the
+/// text is handled by the Button the text sits inside (option rows, assign
+/// rows); the text view itself has no tap action. Do NOT add SwiftUI
+/// gestures or .textSelection to the wrapper.
 struct SelectableTextView: UIViewRepresentable {
     let text: String
     let font: UIFont
     var textColor: UIColor = .label
-    var onTap: (() -> Void)? = nil
+    var onWordSelected: ((String) -> Void)? = nil
+
+    /// The system edit menu (Look Up, Copy, …) is suppressed: lookup goes
+    /// through the bundled dictionary popup instead.
+    final class LookupTextView: UITextView {
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            false
+        }
+    }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onTap: onTap)
+        Coordinator(onWordSelected: onWordSelected)
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let tv = UITextView()
+        let tv = LookupTextView()
         tv.isEditable = false
         tv.isSelectable = true
         tv.isScrollEnabled = false
@@ -112,13 +128,8 @@ struct SelectableTextView: UIViewRepresentable {
         tv.textColor = textColor
         tv.adjustsFontForContentSizeCategory = true
         tv.text = text
-        if onTap != nil {
-            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
-            tv.addGestureRecognizer(tap)
-            context.coordinator.tap = tap
-            context.coordinator.textView = tv
-            linkTapToLongPress(tv: tv, tap: tap)
-        }
+        tv.delegate = context.coordinator
+        context.coordinator.textView = tv
         return tv
     }
 
@@ -126,37 +137,36 @@ struct SelectableTextView: UIViewRepresentable {
         if uiView.text != text { uiView.text = text }
         uiView.font = font
         uiView.textColor = textColor
-        context.coordinator.onTap = onTap
-        if let tap = context.coordinator.tap {
-            linkTapToLongPress(tv: uiView, tap: tap)
-        }
+        context.coordinator.onWordSelected = onWordSelected
     }
 
-    /// Make the tap wait for the text view's own long-press (word selection
-    /// / Look Up) so a long-press never also triggers onTap. Called in both
-    /// makeUIView and updateUIView: the text view's recognisers may only be
-    /// attached once it joins the hierarchy.
-    private func linkTapToLongPress(tv: UITextView, tap: UITapGestureRecognizer) {
-        if let longPress = tv.gestureRecognizers?.first(where: { $0 is UILongPressGestureRecognizer }) {
-            tap.require(toFail: longPress)
-        }
-    }
-
-    class Coordinator: NSObject {
-        var onTap: (() -> Void)?
-        var tap: UITapGestureRecognizer?
+    class Coordinator: NSObject, UITextViewDelegate {
+        var onWordSelected: ((String) -> Void)?
         weak var textView: UITextView?
+        private var lastReportedRange: NSRange?
 
-        init(onTap: (() -> Void)?) {
-            self.onTap = onTap
+        init(onWordSelected: ((String) -> Void)?) {
+            self.onWordSelected = onWordSelected
         }
 
-        @objc func handleTap(_ sender: UITapGestureRecognizer) {
-            // Safety net for the case require(toFail:) was never linked:
-            // if a word is currently selected, this touch was a long-press,
-            // not a tap, so do not act on it.
-            if let tv = textView, tv.selectedRange.length > 0 { return }
-            onTap?()
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            let range = textView.selectedRange
+            // A quick tap only moves the caret (length 0); a long-press
+            // selects a whole word. Report only a new word selection.
+            guard range.length > 0 else { lastReportedRange = nil; return }
+            guard range != lastReportedRange else { return }
+            guard let text = textView.text as NSString?,
+                  range.location + range.length <= text.length else { return }
+            let word = text.substring(with: range)
+                .trimmingCharacters(in: .punctuationCharacters)
+            guard !word.isEmpty else { return }
+            lastReportedRange = range
+            onWordSelected?(word)
+            // Clear the highlight so the word is not left selected (and so
+            // long-pressing the same word again still reports it).
+            DispatchQueue.main.async {
+                textView.selectedRange = NSRange(location: range.location, length: 0)
+            }
         }
     }
 
@@ -170,6 +180,54 @@ struct SelectableTextView: UIViewRepresentable {
     }
 }
 
+/// The long-press dictionary popup: a small sheet showing the word and its
+/// English definitions from the bundled dictionary.
+struct DictionaryPopupView: View {
+    let word: String
+    @EnvironmentObject private var dictionaryStore: DictionaryStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(word).font(.title2).fontWeight(.bold)
+                    let entries = dictionaryStore.definitions(for: word)
+                    if entries.isEmpty {
+                        Text("词典中没有收录这个词。")
+                            .font(.body).foregroundColor(.secondary)
+                    } else {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                if !entry.pos.isEmpty {
+                                    Text(entry.pos).font(.caption).fontWeight(.semibold)
+                                        .foregroundColor(.blue)
+                                }
+                                Text("\(index + 1). \(entry.def)").font(.body)
+                            }
+                        }
+                    }
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle("查词")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// A long-press lookup request: the word to show in the dictionary popup.
+private struct LookupRequest: Identifiable {
+    let word: String
+    var id: String { word }
+}
+
 // MARK: - Reader
 
 struct ReaderView: View {
@@ -177,6 +235,7 @@ struct ReaderView: View {
     let context: ReaderContext
 
     @EnvironmentObject private var recordStore: RecordStore
+    @EnvironmentObject private var dictionaryStore: DictionaryStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var answers: [String: [String]] = [:]
@@ -208,6 +267,9 @@ struct ReaderView: View {
     @State private var highlightParagraph: String?
     @State private var jumpQuestionId: String?
     @State private var activeBlankKey: String?
+    /// Long-press dictionary lookup: set when a word is long-pressed in
+    /// the questions; presents the dictionary popup sheet.
+    @State private var lookupRequest: LookupRequest?
     @FocusState private var focusedField: String?
     @State private var timerExpiredHandled = false
     /// Stored ticker: created once per view identity, so body re-evaluation
@@ -239,6 +301,9 @@ struct ReaderView: View {
             .coordinateSpace(name: "readerSpace")
         }
         .navigationBarBackButtonHidden(true)
+        // Never hide the status bar, in portrait or landscape: the top
+        // must always leave room for it.
+        .statusBar(hidden: false)
         // The library uses a large title; without .inline this screen would
         // inherit it, leaving a blank band under the toolbar that only
         // closes up once the passage is scrolled.
@@ -293,6 +358,12 @@ struct ReaderView: View {
                 )
             }
         }
+        // Long-press dictionary popup: a small sheet with the word's
+        // English definitions from the bundled dictionary.
+        .sheet(item: $lookupRequest) { request in
+            DictionaryPopupView(word: request.word)
+                .presentationDetents([.medium])
+        }
         .onAppear { onAppear() }
         .onReceive(ticker) { _ in tick() }
         .onChange(of: showQuestions) { isOpen in
@@ -317,7 +388,7 @@ struct ReaderView: View {
                     ForEach(Array(exam.passage.paragraphs.enumerated()), id: \.offset) { index, para in
                         paragraphView(para, index: index)
                     }
-                    Color.clear.frame(height: 120)
+                    Color.clear.frame(height: 32)
                 }
                 .padding()
                 .onTapGesture { withAnimation { showQuestions = true } }
@@ -416,10 +487,10 @@ struct ReaderView: View {
                     ForEach(exam.flattenedGroups) { group in
                         GroupQuestionsView(group: group, exam: exam, answers: $answers,
                                            isReview: isReview, reviewRecord: reviewRecord,
-                                           activeBlankKey: $activeBlankKey, focusedField: $focusedField)
+                                           activeBlankKey: $activeBlankKey, focusedField: $focusedField,
+                                           onWordSelected: { word in lookupRequest = LookupRequest(word: word) })
                             .id("group-\(group.id)")
                     }
-                    Color.clear.frame(height: 40)
                 }
                 .padding()
             }
@@ -589,17 +660,18 @@ struct GroupQuestionsView: View {
     let reviewRecord: PracticeRecord?
     @Binding var activeBlankKey: String?
     @FocusState.Binding var focusedField: String?
+    var onWordSelected: ((String) -> Void)? = nil
 
     @State private var selectedAssignId: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let heading = group.heading {
-                SelectableTextView(text: heading, font: .preferredFont(forTextStyle: .headline))
+                SelectableTextView(text: heading, font: .preferredFont(forTextStyle: .headline), onWordSelected: onWordSelected)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !group.instruction.isEmpty {
-                SelectableTextView(text: group.instruction, font: .preferredFont(forTextStyle: .subheadline), textColor: .secondaryLabel)
+                SelectableTextView(text: group.instruction, font: .preferredFont(forTextStyle: .subheadline), textColor: .secondaryLabel, onWordSelected: onWordSelected)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let limit = group.wordLimit {
@@ -636,7 +708,7 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    SelectableTextView(text: "\(item.displayNumber). \(item.statement ?? "")", font: .preferredFont(forTextStyle: .body))
+                    SelectableTextView(text: "\(item.displayNumber). \(item.statement ?? "")", font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Picker("", selection: binding(for: item.questionId)) {
                         ForEach(choiceOptions, id: \.self) { option in
@@ -661,23 +733,31 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    SelectableTextView(text: "\(item.displayNumber). \(item.stem ?? "")", font: .preferredFont(forTextStyle: .body))
+                    SelectableTextView(text: "\(item.displayNumber). \(item.stem ?? "")", font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(item.options ?? []) { option in
-                        HStack(alignment: .top) {
-                            Button { if !isReview { answers[item.questionId] = [option.id] } } label: {
+                        // The whole row is one Button, so tapping anywhere
+                        // in it — the radio, the text, or the empty space —
+                        // selects the option. The text sits inside the
+                        // Button: long-press a word for Look Up (the text
+                        // view's own long-press cancels the Button tap),
+                        // tap the text to select.
+                        Button {
+                            if !isReview {
+                                answers[item.questionId] = [option.id]
+                                lightHaptic()
+                            }
+                        } label: {
+                            HStack(alignment: .top) {
                                 Image(systemName: answers[item.questionId]?.first == option.id ? "largecircle.fill.circle" : "circle")
                                     .foregroundColor(.blue)
                                     .frame(width: 28, height: 28)
+                                SelectableTextView(text: option.displayText, font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
+                                Spacer()
                             }
-                            .buttonStyle(.plain)
-                            .disabled(isReview)
-                            // The option text is a sibling of the radio
-                            // button, not inside it: long-press a word for
-                            // Look Up, tap the text to select the option.
-                            SelectableTextView(text: option.displayText, font: .preferredFont(forTextStyle: .body), onTap: { if !isReview { answers[item.questionId] = [option.id] } })
-                            Spacer()
                         }
+                        .buttonStyle(.plain)
+                        .disabled(isReview)
                     }
                     reviewAnswerLine(for: item)
                 }
@@ -690,7 +770,7 @@ struct GroupQuestionsView: View {
     private var mc2View: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let stem = group.stem {
-                SelectableTextView(text: stem, font: .preferredFont(forTextStyle: .body))
+                SelectableTextView(text: stem, font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let howMany = group.howMany {
@@ -698,19 +778,23 @@ struct GroupQuestionsView: View {
                     .font(.caption).foregroundColor(selectedCount > howMany ? .red : .secondary)
             }
             ForEach(group.options ?? []) { option in
-                HStack(alignment: .top) {
-                    Button { toggleMC2(option.id) } label: {
+                // The whole row is one Button, so tapping anywhere in it
+                // toggles the option. The text sits inside the Button:
+                // long-press a word for Look Up (the text view's own
+                // long-press cancels the Button tap), tap the text to toggle.
+                Button {
+                    if !isReview { toggleMC2(option.id) }
+                } label: {
+                    HStack(alignment: .top) {
                         Image(systemName: currentSelections.contains(option.id) ? "checkmark.square.fill" : "square")
                             .foregroundColor(.blue)
                             .frame(width: 28, height: 28)
+                        SelectableTextView(text: option.displayText, font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
+                        Spacer()
                     }
-                    .buttonStyle(.plain).disabled(isReview)
-                    // Option text is a sibling of the checkbox, not inside
-                    // it: long-press a word for Look Up, tap the text to
-                    // toggle the option.
-                    SelectableTextView(text: option.displayText, font: .preferredFont(forTextStyle: .body), onTap: { if !isReview { toggleMC2(option.id) } })
-                    Spacer()
                 }
+                .buttonStyle(.plain)
+                .disabled(isReview)
             }
             if group.isCompressedMC2(in: exam) {
                 Text("本题共 \(group.howMany ?? 0) 分，按选对的选项数给分。").font(.caption).foregroundColor(.secondary)
@@ -731,6 +815,7 @@ struct GroupQuestionsView: View {
         if set.contains(id) { set.remove(id) } else { set.insert(id) }
         let sorted = set.sorted()
         for item in group.items { answers[item.questionId] = [sorted.joined(separator: ", ")] }
+        lightHaptic()
     }
 
     private func toggleAssign(_ id: String) {
@@ -747,18 +832,20 @@ struct GroupQuestionsView: View {
             }
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .top) {
-                        Text("\(item.displayNumber).").fontWeight(.semibold)
-                        VStack(alignment: .leading, spacing: 2) {
-                            if group.type == "heading-matching" {
-                                Text("Paragraph \(item.paragraph ?? "?")").font(.body)
-                            } else {
-                                // Stem is a sibling of the row buttons, not
-                                // inside one: long-press a word for Look Up,
-                                // tap the text to open the picker.
-                                SelectableTextView(text: item.stem ?? "", font: .preferredFont(forTextStyle: .body), onTap: { if !isReview { toggleAssign(item.questionId) } })
-                            }
-                            Button { if !isReview { toggleAssign(item.questionId) } } label: {
+                    // The whole row is one Button, so tapping anywhere in
+                    // it — the number, the text, the empty space, or the
+                    // chevron — opens the picker. The stem sits inside the
+                    // Button: long-press a word for Look Up (the text
+                    // view's own long-press cancels the Button tap).
+                    Button { if !isReview { toggleAssign(item.questionId) } } label: {
+                        HStack(alignment: .top) {
+                            Text("\(item.displayNumber).").fontWeight(.semibold)
+                            VStack(alignment: .leading, spacing: 2) {
+                                if group.type == "heading-matching" {
+                                    Text("Paragraph \(item.paragraph ?? "?")").font(.body)
+                                } else {
+                                    SelectableTextView(text: item.stem ?? "", font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
+                                }
                                 if let chosen = answers[item.questionId]?.first, !chosen.isEmpty,
                                    let option = group.options?.first(where: { $0.id == chosen }) {
                                     Text("已选：\(option.displayText)").font(.subheadline).foregroundColor(.blue)
@@ -766,19 +853,16 @@ struct GroupQuestionsView: View {
                                     Text("点此选择").font(.subheadline).foregroundColor(.secondary)
                                 }
                             }
-                            .buttonStyle(.plain)
-                        }
-                        Spacer()
-                        Button { if !isReview { toggleAssign(item.questionId) } } label: {
+                            Spacer()
                             Image(systemName: "chevron.down").foregroundColor(.secondary)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .buttonStyle(.plain)
                     .disabled(isReview)
                     if selectedAssignId == item.questionId {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(group.options ?? []) { option in
-                                Button { answers[item.questionId] = [option.id]; selectedAssignId = nil } label: {
+                                Button { answers[item.questionId] = [option.id]; selectedAssignId = nil; lightHaptic() } label: {
                                     Text(option.displayText).font(.body)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(8)
@@ -885,7 +969,7 @@ struct GroupQuestionsView: View {
         FlowLayout(spacing: 6) {
             ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
                 switch segment {
-                case .text(let text): SelectableTextView(text: text, font: .preferredFont(forTextStyle: .body))
+                case .text(let text): SelectableTextView(text: text, font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
                 case .blank(let qid, let display):
                     blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
                 }
@@ -897,7 +981,7 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
                 switch segment {
-                case .text(let text): SelectableTextView(text: text, font: .preferredFont(forTextStyle: .caption1))
+                case .text(let text): SelectableTextView(text: text, font: .preferredFont(forTextStyle: .caption1), onWordSelected: onWordSelected)
                 case .blank(let qid, let display):
                     blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
                 }
@@ -940,6 +1024,7 @@ struct GroupQuestionsView: View {
         while values.count <= index { values.append("") }
         values[index] = value
         answers[qid] = values
+        lightHaptic()
     }
 
     // MARK: Diagram labelling
@@ -970,7 +1055,7 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    SelectableTextView(text: "\(item.displayNumber). \(item.stem ?? "")", font: .preferredFont(forTextStyle: .body))
+                    SelectableTextView(text: "\(item.displayNumber). \(item.stem ?? "")", font: .preferredFont(forTextStyle: .body), onWordSelected: onWordSelected)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     blankField(questionId: item.questionId, blankIndex: 0, displayNumber: item.displayNumber)
                     reviewAnswerLine(for: item)
@@ -984,7 +1069,10 @@ struct GroupQuestionsView: View {
     private func binding(for questionId: String) -> Binding<String> {
         Binding(
             get: { answers[questionId]?.first ?? "" },
-            set: { answers[questionId] = [$0] })
+            set: {
+                answers[questionId] = [$0]
+                lightHaptic()
+            })
     }
 
     @ViewBuilder
