@@ -71,6 +71,42 @@ struct FlowLayout: Layout {
     }
 }
 
+// MARK: - Long-press dictionary lookup for question text
+
+/// Renders text as individually long-pressable words (same wrapping as
+/// normal text). Long-press a word to look it up in the system dictionary.
+/// The high-priority gesture wins over a surrounding Button's tap for holds;
+/// quick taps still trigger the Button.
+struct LookupWordText: View {
+    let text: String
+    var font: Font = .body
+    let onLookup: (String) -> Void
+
+    private var words: [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
+
+    var body: some View {
+        FlowLayout(spacing: 0) {
+            ForEach(Array(words.enumerated()), id: \.offset) { _, word in
+                Text(word).font(font)
+                    .highPriorityGesture(
+                        LongPressGesture(minimumDuration: 0.5).onEnded { _ in onLookup(word) }
+                    )
+                Text(" ").font(font)
+            }
+        }
+    }
+}
+
+/// Thin wrapper around the system dictionary view controller (the same
+/// Look Up UI iOS shows for a word).
+struct DictionaryLookupView: UIViewControllerRepresentable {
+    let term: String
+    func makeUIViewController(context: Context) -> UIReferenceLibraryViewController {
+        UIReferenceLibraryViewController(term: term)
+    }
+    func updateUIViewController(_ uiViewController: UIReferenceLibraryViewController, context: Context) {}
+}
+
 // MARK: - Reader
 
 struct ReaderView: View {
@@ -84,6 +120,8 @@ struct ReaderView: View {
     @State private var showQuestions = false
     @State private var panelHeightFraction: CGFloat = 0.55  // questions panel height, fraction of screen
     @State private var dragBaseFraction: CGFloat = 0.55     // panel height when the current header drag started
+    @State private var lookupTerm = ""
+    @State private var showLookup = false
     @State private var wordHighlights: Set<String> = []  // "paraIndex:wordIndex", persisted per exam
     @State private var remainingSeconds = 3600
     @State private var isPaused = false
@@ -144,6 +182,7 @@ struct ReaderView: View {
                 }
             }
         }
+        .sheet(isPresented: $showLookup) { DictionaryLookupView(term: lookupTerm) }
         .onAppear { onAppear() }
         .onReceive(ticker) { _ in tick() }
         .alert("时间到", isPresented: $showExpiryAlert) {
@@ -228,6 +267,15 @@ struct ReaderView: View {
 
     private var wordHighlightsKey: String { "wordHighlights.\(exam.examId)" }
 
+    /// Long-press a word in the questions: show the system dictionary for it.
+    /// Silently ignored when the dictionary has no entry for the word.
+    private func showLookup(for word: String) {
+        let term = word.trimmingCharacters(in: .punctuationCharacters)
+        guard !term.isEmpty, UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: term) else { return }
+        lookupTerm = term
+        showLookup = true
+    }
+
     private func loadWordHighlights() {
         if let saved = UserDefaults.standard.array(forKey: wordHighlightsKey) as? [String] {
             wordHighlights = Set(saved)
@@ -246,7 +294,7 @@ struct ReaderView: View {
     private func questionsPanel(screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
-                Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 8)
+                Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 60, height: 6).padding(.top, 10)
                 HStack {
                     Text("题目").font(.headline)
                     Spacer()
@@ -257,7 +305,9 @@ struct ReaderView: View {
                     }
                 }
                 .padding(.horizontal).padding(.top, 6)
+                .padding(.bottom, 8)
             }
+            .contentShape(Rectangle())
             .gesture(panelResizeGesture(screenHeight: screenHeight))
             questionNumberBar
             Divider()
@@ -266,13 +316,13 @@ struct ReaderView: View {
                     ForEach(exam.flattenedGroups) { group in
                         GroupQuestionsView(group: group, exam: exam, answers: $answers,
                                            isReview: isReview, reviewRecord: reviewRecord,
-                                           activeBlankKey: $activeBlankKey, focusedField: $focusedField)
+                                           activeBlankKey: $activeBlankKey, focusedField: $focusedField,
+                                           onLookup: { word in showLookup(for: word) })
                             .id("group-\(group.id)")
                     }
                     Color.clear.frame(height: 40)
                 }
                 .padding()
-                .textSelection(.enabled)
             }
         }
         .frame(height: screenHeight * panelHeightFraction)
@@ -429,16 +479,18 @@ struct GroupQuestionsView: View {
     let reviewRecord: PracticeRecord?
     @Binding var activeBlankKey: String?
     @FocusState.Binding var focusedField: String?
+    let onLookup: (String) -> Void
 
     @State private var selectedAssignId: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let heading = group.heading {
-                Text(heading).font(.headline)
+                LookupWordText(text: heading, font: .headline, onLookup: onLookup)
             }
             if !group.instruction.isEmpty {
-                Text(group.instruction).font(.subheadline).foregroundColor(.secondary)
+                LookupWordText(text: group.instruction, font: .subheadline, onLookup: onLookup)
+                    .foregroundColor(.secondary)
             }
             if let limit = group.wordLimit {
                 Text(limit.hint).font(.caption).foregroundColor(.orange)
@@ -474,7 +526,7 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(item.displayNumber). \(item.statement ?? "")").font(.body)
+                    LookupWordText(text: "\(item.displayNumber). \(item.statement ?? "")", onLookup: onLookup)
                     Picker("", selection: binding(for: item.questionId)) {
                         ForEach(choiceOptions, id: \.self) { option in
                             Text(option).tag(option)
@@ -498,13 +550,13 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(item.displayNumber). \(item.stem ?? "")").font(.body)
+                    LookupWordText(text: "\(item.displayNumber). \(item.stem ?? "")", onLookup: onLookup)
                     ForEach(item.options ?? []) { option in
                         Button { if !isReview { answers[item.questionId] = [option.id] } } label: {
                             HStack(alignment: .top) {
                                 Image(systemName: answers[item.questionId]?.first == option.id ? "largecircle.fill.circle" : "circle")
                                     .foregroundColor(.blue)
-                                Text(option.displayText).font(.body)
+                                LookupWordText(text: option.displayText, onLookup: onLookup)
                                 Spacer()
                             }
                         }
@@ -521,7 +573,7 @@ struct GroupQuestionsView: View {
 
     private var mc2View: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let stem = group.stem { Text(stem).font(.body) }
+            if let stem = group.stem { LookupWordText(text: stem, onLookup: onLookup) }
             if let howMany = group.howMany {
                 Text("请选择 \(howMany) 个选项（选多于 \(howMany) 个则本组计 0 分）")
                     .font(.caption).foregroundColor(selectedCount > howMany ? .red : .secondary)
@@ -531,7 +583,7 @@ struct GroupQuestionsView: View {
                     HStack(alignment: .top) {
                         Image(systemName: currentSelections.contains(option.id) ? "checkmark.square.fill" : "square")
                             .foregroundColor(.blue)
-                        Text(option.displayText).font(.body)
+                        LookupWordText(text: option.displayText, onLookup: onLookup)
                         Spacer()
                     }
                 }
@@ -577,7 +629,7 @@ struct GroupQuestionsView: View {
                                 if group.type == "heading-matching" {
                                     Text("Paragraph \(item.paragraph ?? "?")").font(.body)
                                 } else {
-                                    Text(item.stem ?? "").font(.body)
+                                    LookupWordText(text: item.stem ?? "", onLookup: onLookup)
                                 }
                                 if let chosen = answers[item.questionId]?.first, !chosen.isEmpty,
                                    let option = group.options?.first(where: { $0.id == chosen }) {
@@ -701,7 +753,7 @@ struct GroupQuestionsView: View {
         FlowLayout(spacing: 6) {
             ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
                 switch segment {
-                case .text(let text): Text(text).font(.body)
+                case .text(let text): LookupWordText(text: text, onLookup: onLookup)
                 case .blank(let qid, let display):
                     blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
                 }
@@ -713,7 +765,7 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
                 switch segment {
-                case .text(let text): Text(text).font(.caption)
+                case .text(let text): LookupWordText(text: text, font: .caption, onLookup: onLookup)
                 case .blank(let qid, let display):
                     blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
                 }
@@ -786,7 +838,7 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(item.displayNumber). \(item.stem ?? "")").font(.body)
+                    LookupWordText(text: "\(item.displayNumber). \(item.stem ?? "")", onLookup: onLookup)
                     blankField(questionId: item.questionId, blankIndex: 0, displayNumber: item.displayNumber)
                     reviewAnswerLine(for: item)
                 }
