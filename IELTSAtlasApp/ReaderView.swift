@@ -3,11 +3,12 @@
 // fullscreen native passage + a bottom questions panel (not a modal sheet,
 // so the passage above the panel stays scrollable, tappable and
 // double-tappable). Only dragging the panel's header resizes it; scrolling
-// the questions never does. The panel opens at 30% of the screen height and
-// can be dragged to any height up to 95%; dragging it below 30% closes it.
-// Long-press a word in the questions to look it up in the system dictionary
-// (or get an alert when no dictionary is installed). Double-tap a word in
-// the passage to toggle a yellow highlight mark (persisted per exam);
+// the questions never does. The panel opens at 45% of the screen height and
+// can be dragged to any height up to 95%; dragging it below 45% closes it.
+// Long-press a word in the questions to look it up in the system dictionary:
+// question text is a selectable UITextView, so the system's own long-press
+// selects the word and offers Look Up. Double-tap a word in the passage to
+// toggle a yellow highlight mark (persisted per exam);
 // double-tap again to clear it.
 import SwiftUI
 import UIKit
@@ -77,8 +78,11 @@ struct FlowLayout: Layout {
 
 /// Renders text as individually long-pressable words (same wrapping as
 /// normal text). Long-press a word to look it up in the system dictionary.
-/// The long-press wins over a surrounding Button's tap for holds; quick
-/// taps still trigger the Button.
+/// Only used for text that lives INSIDE a Button (option rows, assign
+/// stems), where a UITextView cannot live: the simultaneous gesture lets the
+/// long-press recognise alongside the Button tap and the ScrollView pan.
+/// (Per-word SwiftUI long-press never fired reliably in the panel's
+/// ScrollView on its own; plain question text uses SelectableTextView.)
 struct LookupWordText: View {
     let text: String
     var font: Font = .body
@@ -90,10 +94,59 @@ struct LookupWordText: View {
         FlowLayout(spacing: 0) {
             ForEach(Array(words.enumerated()), id: \.offset) { _, word in
                 Text(word).font(font)
-                    .onLongPressGesture(minimumDuration: 0.5) { onLookup(word) }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        LongPressGesture(minimumDuration: 0.5, maximumDistance: 20)
+                            .onEnded { _ in onLookup(word) }
+                    )
                 Text(" ").font(font)
             }
         }
+    }
+}
+
+/// A non-editable, non-scrolling, selectable UITextView: the system-native
+/// way to look up a word. Long-press a word to select it and use the system
+/// Look Up menu (dictionary + more) — UIKit's own text interaction, which
+/// works inside a ScrollView where SwiftUI long-press gestures were
+/// swallowed by the scroll view's pan. No custom gesture, sheet or alert
+/// is involved for this text. Do NOT add SwiftUI gestures or .textSelection
+/// to the wrapper.
+struct SelectableTextView: UIViewRepresentable {
+    let text: String
+    let font: UIFont
+    var textColor: UIColor = .label
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isScrollEnabled = false
+        tv.backgroundColor = .clear
+        tv.textContainerInset = .zero
+        tv.textContainer.lineFragmentPadding = 0
+        tv.textContainer.lineBreakMode = .byWordWrapping
+        tv.dataDetectorTypes = []
+        tv.font = font
+        tv.textColor = textColor
+        tv.adjustsFontForContentSizeCategory = true
+        tv.text = text
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        if uiView.text != text { uiView.text = text }
+        uiView.font = font
+        uiView.textColor = textColor
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        uiView.isScrollEnabled = false
+        if uiView.text != text { uiView.text = text }
+        uiView.font = font
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: size.height)
     }
 }
 
@@ -118,8 +171,8 @@ struct ReaderView: View {
 
     @State private var answers: [String: [String]] = [:]
     @State private var showQuestions = false
-    @State private var panelHeightFraction: CGFloat = 0.30  // questions panel visible height, fraction of screen (opens at 30%)
-    @State private var dragBaseFraction: CGFloat = 0.30     // panel height when the current header drag started
+    @State private var panelHeightFraction: CGFloat = 0.45  // questions panel visible height, fraction of screen (opens at 45%)
+    @State private var dragBaseFraction: CGFloat = 0.45     // panel height when the current header drag started
     @State private var lookupTerm = ""
     @State private var showLookup = false
     /// All alerts go through this one state: SwiftUI only honours ONE
@@ -177,6 +230,7 @@ struct ReaderView: View {
                 if showScore { scoreOverlay }
             }
             .animation(.easeInOut, value: showQuestions)
+            .coordinateSpace(name: "readerSpace")
         }
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(Color(.systemBackground), for: .navigationBar)
@@ -237,7 +291,7 @@ struct ReaderView: View {
         .onAppear { onAppear() }
         .onReceive(ticker) { _ in tick() }
         .onChange(of: showQuestions) { isOpen in
-            if isOpen { panelHeightFraction = 0.30; dragBaseFraction = 0.30 }
+            if isOpen { panelHeightFraction = 0.45; dragBaseFraction = 0.45 }
         }
     }
 
@@ -344,8 +398,8 @@ struct ReaderView: View {
     // MARK: - Questions panel (bottom panel, not a modal sheet, so the
     // passage above it stays scrollable, tappable and double-tappable)
 
-    private let maxPanelFraction: CGFloat = 0.95  // panel is always this tall; .offset shows only the bottom part
-    private let minPanelFraction: CGFloat = 0.30  // opens at 30%; dragging below this closes it
+    private let maxPanelFraction: CGFloat = 0.95  // panel can be dragged up to 95% of the screen
+    private let minPanelFraction: CGFloat = 0.45  // opens at 45%; dragging below this closes it
 
     private func questionsPanel(screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
@@ -381,25 +435,29 @@ struct ReaderView: View {
                 .padding()
             }
         }
-        // Fixed 95% height, moved with .offset: the panel's layout never
-        // changes while dragging, so the drag tracks the finger smoothly
-        // instead of stuttering on a relayout every frame.
-        .frame(height: screenHeight * maxPanelFraction)
-        .offset(y: screenHeight * (maxPanelFraction - panelHeightFraction))
+        .frame(height: screenHeight * panelHeightFraction)
         .background(Color(.systemBackground))
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .shadow(radius: 12)
     }
 
-    /// Only the panel header drag resizes the panel. It stays wherever the
-    /// drag ends (free positioning between 30% and 95% of the screen height);
-    /// dragging it below 30% and releasing closes the panel. Scrolling the
-    /// questions inside never resizes it.
+    /// Only the panel header drag resizes the panel. The drag is measured
+    /// from the finger's absolute position in the stable reader coordinate
+    /// space: a translation measured in the header's own space jumps, because
+    /// the header moves as the panel resizes. It stays wherever the drag ends
+    /// (free positioning between 45% and 95% of the screen height); dragging
+    /// it below 45% and releasing closes the panel. Scrolling the questions
+    /// inside never resizes it.
     private func panelResizeGesture(screenHeight: CGFloat) -> some Gesture {
-        DragGesture()
+        DragGesture(coordinateSpace: .named("readerSpace"))
             .onChanged { value in
-                let delta = -value.translation.height / screenHeight
-                panelHeightFraction = min(maxPanelFraction, max(0, dragBaseFraction + delta))
+                // Panel top edge when the drag started, in reader space.
+                let topAtStart = screenHeight * (1 - dragBaseFraction)
+                // How far below the panel top the finger grabbed; keeping it
+                // stops the panel snapping to the finger at drag start.
+                let grabOffset = value.startLocation.y - topAtStart
+                let top = value.location.y - grabOffset
+                panelHeightFraction = min(maxPanelFraction, max(0, (screenHeight - top) / screenHeight))
             }
             .onEnded { _ in
                 if panelHeightFraction < minPanelFraction {
@@ -548,11 +606,12 @@ struct GroupQuestionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let heading = group.heading {
-                LookupWordText(text: heading, font: .headline, onLookup: onLookup)
+                SelectableTextView(text: heading, font: .preferredFont(forTextStyle: .headline))
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !group.instruction.isEmpty {
-                LookupWordText(text: group.instruction, font: .subheadline, onLookup: onLookup)
-                    .foregroundColor(.secondary)
+                SelectableTextView(text: group.instruction, font: .preferredFont(forTextStyle: .subheadline), textColor: .secondaryLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let limit = group.wordLimit {
                 Text(limit.hint).font(.caption).foregroundColor(.orange)
@@ -588,7 +647,8 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    LookupWordText(text: "\(item.displayNumber). \(item.statement ?? "")", onLookup: onLookup)
+                    SelectableTextView(text: "\(item.displayNumber). \(item.statement ?? "")", font: .preferredFont(forTextStyle: .body))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Picker("", selection: binding(for: item.questionId)) {
                         ForEach(choiceOptions, id: \.self) { option in
                             Text(option).tag(option)
@@ -612,7 +672,8 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    LookupWordText(text: "\(item.displayNumber). \(item.stem ?? "")", onLookup: onLookup)
+                    SelectableTextView(text: "\(item.displayNumber). \(item.stem ?? "")", font: .preferredFont(forTextStyle: .body))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     ForEach(item.options ?? []) { option in
                         Button { if !isReview { answers[item.questionId] = [option.id] } } label: {
                             HStack(alignment: .top) {
@@ -635,7 +696,10 @@ struct GroupQuestionsView: View {
 
     private var mc2View: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let stem = group.stem { LookupWordText(text: stem, onLookup: onLookup) }
+            if let stem = group.stem {
+                SelectableTextView(text: stem, font: .preferredFont(forTextStyle: .body))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let howMany = group.howMany {
                 Text("请选择 \(howMany) 个选项（选多于 \(howMany) 个则本组计 0 分）")
                     .font(.caption).foregroundColor(selectedCount > howMany ? .red : .secondary)
@@ -815,7 +879,7 @@ struct GroupQuestionsView: View {
         FlowLayout(spacing: 6) {
             ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
                 switch segment {
-                case .text(let text): LookupWordText(text: text, onLookup: onLookup)
+                case .text(let text): SelectableTextView(text: text, font: .preferredFont(forTextStyle: .body))
                 case .blank(let qid, let display):
                     blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
                 }
@@ -827,7 +891,7 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
                 switch segment {
-                case .text(let text): LookupWordText(text: text, font: .caption, onLookup: onLookup)
+                case .text(let text): SelectableTextView(text: text, font: .preferredFont(forTextStyle: .caption1))
                 case .blank(let qid, let display):
                     blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
                 }
@@ -900,7 +964,8 @@ struct GroupQuestionsView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    LookupWordText(text: "\(item.displayNumber). \(item.stem ?? "")", onLookup: onLookup)
+                    SelectableTextView(text: "\(item.displayNumber). \(item.stem ?? "")", font: .preferredFont(forTextStyle: .body))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     blankField(questionId: item.questionId, blankIndex: 0, displayNumber: item.displayNumber)
                     reviewAnswerLine(for: item)
                 }
