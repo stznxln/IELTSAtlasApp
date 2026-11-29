@@ -586,11 +586,11 @@ struct ReaderView: View {
             }
         }
         .frame(height: screenHeight * panelHeightFraction)
-        // No background on the panel frame itself: the solid background
-        // added in v12 is reverted, so the panel is transparent and the
-        // passage shows through behind the questions. Each question card
-        // keeps its own lightly tinted background, so the questions stay
-        // readable.
+        // Solid panel background again: the v16 transparent panel was a
+        // step too far — the user wants the panel back to a solid sheet,
+        // as in v15. (The v15 40pt bottom padding stays, so the last row
+        // still scrolls fully into view.)
+        .background(Color(.systemBackground))
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .shadow(radius: 12)
     }
