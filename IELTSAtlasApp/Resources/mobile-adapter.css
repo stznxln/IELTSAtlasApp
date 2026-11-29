@@ -87,7 +87,19 @@ textarea,
 
 /* ---------- Reading page (reading-practice-unified.html), phone only ----------
  * Goal: fullscreen swipe-scrolling article; questions live in a small
- * floating window opened by the "题目" button (or a left swipe). */
+ * floating window opened by the "题目" button (or a left swipe).
+ *
+ * v2: the native shell draws its own top bar (back / title / timer /
+ * notes / settings / submit), so the page's own .header and
+ * .sub-header-bar are hidden and the passage gets top padding to clear
+ * the native bar. This applies to normal practice AND to review /
+ * memorize （精读/回顾） mode: that mode renders into the same shell
+ * (#left passage + #right questions, plus #results tables and
+ * explanation / answer-key cards inside #right), only with body class
+ * review-readonly-mode and read-only inputs. The overflow guards below
+ * keep those results tables and cards from ever going wider than the
+ * viewport — the v1 精读 breakage was a desktop-width table/card
+ * leaking out of the narrow layout. */
 @media (max-width: 820px) {
     body.ielts-mobile {
         display: flex !important;
@@ -99,7 +111,10 @@ textarea,
     }
 
     body.ielts-mobile > .header,
-    body.ielts-mobile > .sub-header-bar,
+    body.ielts-mobile > .sub-header-bar {
+        display: none !important;
+    }
+
     body.ielts-mobile > .practice-nav {
         flex: none;
     }
@@ -116,13 +131,15 @@ textarea,
 
     /* Fullscreen passage. Specificity (body.ielts-mobile #left) beats the
      * page's own .pane padding rule, so no !important is needed here
-     * except for width, which the page sets via grid placement. */
+     * except for width, which the page sets via grid placement.
+     * Top padding clears the native top bar (safe-area + ~64px). */
     body.ielts-mobile #left {
         width: 100% !important;
         height: 100%;
         overflow-y: auto;
+        overflow-x: hidden;
         -webkit-overflow-scrolling: touch;
-        padding: 20px 18px calc(28px + env(safe-area-inset-bottom));
+        padding: calc(env(safe-area-inset-top, 0px) + 64px) 18px calc(28px + env(safe-area-inset-bottom));
     }
 
     body.ielts-mobile #left p {
@@ -142,10 +159,11 @@ textarea,
     }
 
     /* Questions become a floating small window over the passage.
-     * Off-canvas (translated right) until body.ielts-q-open. */
+     * Off-canvas (translated right) until body.ielts-q-open.
+     * Top offset clears the native top bar (safe-area + 108px). */
     body.ielts-mobile #right {
         position: fixed !important;
-        top: calc(env(safe-area-inset-top, 0px) + 64px);
+        top: calc(env(safe-area-inset-top, 0px) + 108px);
         right: 10px;
         bottom: calc(env(safe-area-inset-bottom, 0px) + 78px);
         width: min(92vw, 430px);
@@ -155,6 +173,7 @@ textarea,
         box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
         padding: 54px 14px 20px;
         overflow-y: auto;
+        overflow-x: hidden;
         -webkit-overflow-scrolling: touch;
         transform: translateX(calc(100% + 24px));
         transition: transform 0.28s ease;
@@ -301,5 +320,55 @@ textarea,
         left: 12px !important;
         right: auto !important;
         bottom: calc(53.5px + 16px + env(safe-area-inset-bottom)) !important;
+    }
+
+    /* ---------- Review / memorize （精读/回顾） mode + overflow guards ----
+     * Review mode renders results tables (#results), passage/question
+     * explanations and answer-key cards into the same #left / #right
+     * panes. Nothing in either pane may ever be wider than the viewport:
+     * tables get a fixed layout with wrapping cells, media is capped at
+     * 100%, and long words/URLs break instead of pushing the page wide.
+     * This is what keeps the 精读 layout inside the phone screen. */
+    body.ielts-mobile #left,
+    body.ielts-mobile #right,
+    body.ielts-mobile #results {
+        overflow-x: hidden;
+    }
+
+    body.ielts-mobile #left *,
+    body.ielts-mobile #right * {
+        max-width: 100%;
+    }
+
+    body.ielts-mobile img,
+    body.ielts-mobile svg,
+    body.ielts-mobile table,
+    body.ielts-mobile iframe,
+    body.ielts-mobile video {
+        max-width: 100% !important;
+    }
+
+    body.ielts-mobile #results table {
+        width: 100%;
+        table-layout: fixed;
+    }
+
+    body.ielts-mobile #results td,
+    body.ielts-mobile #results th {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+
+    body.ielts-mobile pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    body.ielts-mobile .reading-answer-key-card,
+    body.ielts-mobile .reading-question-explanation,
+    body.ielts-mobile .reading-passage-explanation,
+    body.ielts-mobile .result-row {
+        overflow-wrap: anywhere;
+        word-break: break-word;
     }
 }
