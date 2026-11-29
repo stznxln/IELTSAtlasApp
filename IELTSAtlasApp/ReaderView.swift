@@ -75,8 +75,8 @@ struct FlowLayout: Layout {
 
 /// Renders text as individually long-pressable words (same wrapping as
 /// normal text). Long-press a word to look it up in the system dictionary.
-/// The high-priority gesture wins over a surrounding Button's tap for holds;
-/// quick taps still trigger the Button.
+/// The long-press wins over a surrounding Button's tap for holds; quick
+/// taps still trigger the Button.
 struct LookupWordText: View {
     let text: String
     var font: Font = .body
@@ -88,9 +88,7 @@ struct LookupWordText: View {
         FlowLayout(spacing: 0) {
             ForEach(Array(words.enumerated()), id: \.offset) { _, word in
                 Text(word).font(font)
-                    .highPriorityGesture(
-                        LongPressGesture(minimumDuration: 0.5).onEnded { _ in onLookup(word) }
-                    )
+                    .onLongPressGesture(minimumDuration: 0.5) { onLookup(word) }
                 Text(" ").font(font)
             }
         }
@@ -122,6 +120,7 @@ struct ReaderView: View {
     @State private var dragBaseFraction: CGFloat = 0.55     // panel height when the current header drag started
     @State private var lookupTerm = ""
     @State private var showLookup = false
+    @State private var showNoDefinitionAlert = false
     @State private var wordHighlights: Set<String> = []  // "paraIndex:wordIndex", persisted per exam
     @State private var remainingSeconds = 3600
     @State private var isPaused = false
@@ -183,6 +182,11 @@ struct ReaderView: View {
             }
         }
         .sheet(isPresented: $showLookup) { DictionaryLookupView(term: lookupTerm) }
+        .alert("词典里没有这个词", isPresented: $showNoDefinitionAlert) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("系统词典没有收录 “\(lookupTerm)” 的释义。可以在 iPhone 设置 > 通用 > 词典 里下载一本英语词典后再试。")
+        }
         .onAppear { onAppear() }
         .onReceive(ticker) { _ in tick() }
         .alert("时间到", isPresented: $showExpiryAlert) {
@@ -268,12 +272,18 @@ struct ReaderView: View {
     private var wordHighlightsKey: String { "wordHighlights.\(exam.examId)" }
 
     /// Long-press a word in the questions: show the system dictionary for it.
-    /// Silently ignored when the dictionary has no entry for the word.
+    /// A long-press always gets a visible response: the dictionary sheet when
+    /// an entry exists, otherwise an alert explaining that no English
+    /// dictionary is installed (the likely cause when nothing appears).
     private func showLookup(for word: String) {
         let term = word.trimmingCharacters(in: .punctuationCharacters)
-        guard !term.isEmpty, UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: term) else { return }
+        guard !term.isEmpty else { return }
         lookupTerm = term
-        showLookup = true
+        if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: term) {
+            showLookup = true
+        } else {
+            showNoDefinitionAlert = true
+        }
     }
 
     private func loadWordHighlights() {
@@ -331,19 +341,16 @@ struct ReaderView: View {
         .shadow(radius: 12)
     }
 
-    /// Only the panel header drag resizes the panel; scrolling the questions
-    /// inside never does. Snaps to 35% / 55% / 92% of the screen height.
+    /// Only the panel header drag resizes the panel, and it stays wherever
+    /// the drag ends (free positioning between 30% and 95% of the screen
+    /// height); scrolling the questions inside never resizes it.
     private func panelResizeGesture(screenHeight: CGFloat) -> some Gesture {
         DragGesture()
             .onChanged { value in
                 let delta = -value.translation.height / screenHeight
-                panelHeightFraction = min(0.92, max(0.35, dragBaseFraction + delta))
+                panelHeightFraction = min(0.95, max(0.3, dragBaseFraction + delta))
             }
             .onEnded { _ in
-                let detents: [CGFloat] = [0.35, 0.55, 0.92]
-                if let nearest = detents.min(by: { abs($0 - panelHeightFraction) < abs($1 - panelHeightFraction) }) {
-                    withAnimation { panelHeightFraction = nearest }
-                }
                 dragBaseFraction = panelHeightFraction
             }
     }
