@@ -1,130 +1,109 @@
-# IELTS Atlas App (iOS)
+# IELTS Atlas — native iOS app (v3)
 
-A native iOS app for the **IELTS Atlas** practice system. The question
-bank is a real native SwiftUI list; the practice engine itself is the
-upstream web app running locally inside the app (WKWebView), because the
-question data, answer checking and explanations all live there.
+100% native SwiftUI reading-practice app for IELTS. **No embedded browser,
+no scripting engine, no network at runtime.** The passage, questions,
+answers, explanations and diagrams are all bundled as data and rendered
+with native controls.
 
-- **Upstream project:** [sallowayma-git/IELTS-practice](https://github.com/sallowayma-git/IELTS-practice) (IELTS Atlas), **v0.6.3.2**, GPL-3.0. See [NOTICE.md](NOTICE.md).
-- **Upstream usage declaration, in our own words:** the upstream author
-  asks that the packaged site be used for personal self-study only — please
-  do not publicly redistribute, re-upload or sell this app or the packaged
-  site. This repo exists so one person can build it for their own phone.
-- **Verified release ZIP SHA-256:** `de7eec1eac39db19ba03d3ee2a9e30dad7a46b81efdec3cc4dbe5fa5eac5a5b6`
-  (checked 2026-11-29 against the SHA256SUMS file published with the
-  v0.6.3.2 release).
+## What it is
 
-## v2 — native UI, crash fixes (2026-11-29)
+- **题库 (Library):** 239 reading passages (P1 74 / P2 78 / P3 87) with search
+  and filter chips (全部/P1/P2/P3, 全部/高频/中频/低频). Rows show the title,
+  category, frequency, difficulty, question-type tags, done state and best score.
+- **Reader (the core):** fullscreen native passage (lettered paragraphs A–H
+  where present), a floating blue **题目** button opening the questions as a
+  floating card over the passage (swipe left on the passage to open, swipe
+  right on the card to close), question-number navigation inside the card,
+  native top bar (返回 / title / 60-minute countdown / 提交). Every one of
+  the 16 question types gets a proper native control (see below).
+- **Score:** total correct/total, per-question list (your answer vs correct
+  answer, Chinese explanation with section-text fallback), and 定位 — tap a
+  question to jump back to the reader at its paragraph, highlighted briefly.
+- **精读 (Review):** reopen a finished exam from its record or from the
+  library — passage + your answers + correct answers + explanations inline,
+  no timer, no submit.
+- **套题 (Suite):** one random unpractised exam per category P1 → P2 → P3
+  (falls back to the full pool when a category is fully practised), or three
+  hand-picked exams. Three sequential reader sessions share one 3,600 s
+  countdown and one combined score screen at the end.
+- **记录 (Records):** history list plus statistics — overall accuracy,
+  P1/P2/P3 accuracy, per-question-type accuracy (weakest first), trend.
+- **我的 (Profile):** About, records export (JSON) / import (merge by
+  record id, no duplicates) / clear all.
 
-v1 wrapped the site's desktop UI in a full-screen web view and crashed
-when opening a reading (and its PDF button): the site opens practice
-pages with `window.open`, and v1 presented a modal from inside the
-`WKUIDelegate` callback while returning nil for the site's second
-(reserve-then-open) `window.open` call. v2 removes the modal entirely:
+No listening (upstream listening is an empty shell) and no PDF feature
+(neither exists in the data).
 
-- **Native tabs:** 题库 / 记录 / 我的. The library is a native list
-  (search + P1/P2/P3 and frequency chips + question-type tags) built
-  from the bundled manifest (239 exams). Records, settings, vocabulary,
-  review and achievements are the site's own pages shown in a web view
-  that navigates straight to the right section.
-- **In-hierarchy reader:** tapping an exam opens the practice page in
-  an overlay inside the normal view hierarchy — no modal presentation.
-  The popup web view is reused across the site's two-step `window.open`,
-  state changes are dispatched off the delegate callback, and the engine
-  web view stays mounted (invisible, 1×1 pt) on every tab so
-  `window.open` from it keeps working and scores can post back.
-- **Native reader top bar:** 返回 / title / countdown / 笔记 / 设置 /
-  提交 — it replaces the page's own header. In memorize （精读） and
-  review mode the primary button becomes 退出, matching what the page
-  itself does there.
-- **Review / memorize mode:** renders in the same reader (fullscreen
-  passage + floating questions window). Results tables, explanations
-  and answer-key cards are capped to the viewport width so nothing
-  overflows horizontally.
-- **PDF:** the release ZIP contains no PDF files, although exam entries
-  claim `hasPdf`. Tapping a PDF now shows a native alert ("这篇的 PDF
-  文件没有包含在这次打包里") instead of opening a dead window. If a
-  PDF file ever is bundled, it renders inline in the reader.
-
-## How the mobile reading mode works
-
-The desktop reading page is a split screen (passage left, questions
-right). On a phone that does not work, so the shell injects a small
-overlay (`IELTSAtlasApp/Resources/mobile-adapter.js` +
-`mobile-adapter.css`) into the pages at runtime:
-
-- **Fullscreen passage:** the article fills the whole screen and scrolls
-  vertically like a normal phone article (17px type, 1.75 line height).
-- **Floating "题目" button:** a blue pill sits at the right edge of the
-  screen. Tap it (or **swipe left** on the passage) and the questions open
-  as a small floating window over the article, with its own **提交** and
-  **✕** buttons in its header. Tap the backdrop, swipe right on the
-  questions, or tap ✕ to close it. The button can be dragged to any spot
-  on the screen (a short tap still toggles the panel).
-- **Nothing is rebuilt:** the questions pane stays exactly where the page
-  put it in the DOM — only CSS repositions it — so answering, drag-drop,
-  submit, scoring, highlighting and notes all work exactly as on desktop.
-  After you submit, the results automatically pop the questions window
-  open so you can see your score.
-- The bottom Part 1/2/3 question-number bar stays as a compact footer.
-
-## Project layout
+## Data flow
 
 ```
-IELTSAtlasApp.xcodeproj/          Xcode project (iOS 17.0+, iPhone, no asset catalog)
-IELTSAtlasApp/
-  IELTSAtlasApp.swift             @main App entry (owns AppState)
-  AppState.swift                  Reader state + openExam (window.open on engine)
-  ContentView.swift               Native TabView + hidden engine + reader overlay
-  AtlasWebView.swift              WKWebView wrapper, popup handling, JS dialogs,
-                                  adapter injection, shared process pool, PDF gate
-  LibraryStore.swift              Parses the bundled reading-exams manifest
-  LibraryView.swift               Native library tab (search / filters / list)
-  SiteView.swift                  Web view + JS snippets that open site sections
-  RecordsView.swift               Records tab (site's practice-records view)
-  ProfileView.swift               Profile tab (tools, backup, about)
-  Resources/
-    mobile-adapter.js             Reading-mode overlay (floating questions, swipe)
-    mobile-adapter.css            Reading-mode layout + home-page tweaks
-  Web/                            (NOT committed) upstream site, downloaded by CI
-.github/workflows/ios-unsigned-ipa.yml
-NOTICE.md                         Upstream credit + license
+upstream release ZIP v0.6.3.2
+  → tools/convert_exams.py --zip-dir <unzipped> --out IELTSAtlasApp/Exams.json --media-dir IELTSAtlasApp/Media
+  → IELTSAtlasApp/Exams.json (239 exams, 660 groups, 3,209 questions, ~9.5 MB)
+  → app loads it from the bundle at launch (background queue)
 ```
 
-## How to build
+The committed `Exams.json` / `Media` are a reference copy; CI regenerates
+them from the official ZIP (SHA-256 verified) on every build. See
+`tools/SCHEMA.md` for the exact JSON schema and `tools/conversion-report.md`
+for coverage and gaps (one exam, `p3-low-240`, has no explanations; 368
+questions lack a per-question explanation item — the app shows the owning
+section text as a fallback, or "暂无本题解析").
 
-This computer has no Xcode, so the build runs on a free GitHub Actions
-macOS runner (Xcode 16.4 — **not** 16.2, whose iOS 18.2 SDK has no matching
-simulator runtime on the runner):
+## Scoring
 
-1. Push this repo to GitHub.
-2. The `Build unsigned IPA` workflow runs on push (or run it manually from
-   the Actions tab). It downloads the official v0.6.3.2 release ZIP,
-   verifies its SHA-256, unzips it into `IELTSAtlasApp/Web`, builds the app
-   unsigned, and uploads the `unsigned-ipa` artifact.
-3. Download the `unsigned-ipa` artifact, unzip it, and **sign the .ipa
-   yourself** (AltStore / SideStore / TrollStore / personal developer
-   certificate) before installing — the unsigned IPA will not install as-is.
-4. v2 has **no app icon** (the project deliberately ships without an asset
-   catalog, because including one previously broke the cloud build).
+A faithful Swift port of the upstream comparator (`notes/phase1-scoring.md`):
+boolean synonyms (YES ≡ TRUE, NO ≡ FALSE, NG → "not given"; bare N is
+FALSE, so the app offers NG, not N), punctuation-stripped loose fallback,
+single-letter strictness, digits-only numbers (no number↔word map), no
+spelling tolerance, word limit shown as a hint but never enforced, partial
+credit only for the two multiple-choice-choose-2-3 shapes (over-selection
+zeroes a split group). No band scores exist upstream, so the app shows raw
+counts (x/13 per passage, x/40 per test).
 
-## Known limits (v2, please verify on a real phone)
+## Timer
 
-- **Score saving after a reading test is not yet proven on-device.** The
-  site opens the reading page with `window.open` and reports the score back
-  via `window.opener.postMessage`. The shell keeps both pages in one shared
-  `WKProcessPool` and hosts the popup in a second WKWebView so this should
-  work, but it **must be verified on a real phone** — do a short practice
-  run and check the score lands in the history/stats.
-- **The crash fix is also unverified on-device.** The v1 crash (opening a
-  reading or a PDF quits the app) is addressed by removing the modal
-  presentation and reusing the popup window, but only a phone test can
-  confirm it — open a reading, open a PDF (expect the alert), and open
-  精读 from the profile tab.
-- **Listening practice needs your own local extension files.** Those files
-  are not part of the public upstream release, so they are not included in
-  this build.
-- **Data lives in the app's WKWebView storage** (IndexedDB / localStorage):
-  practice history and settings stay on the phone, inside this app.
-- The app is portrait + landscape capable, but the reading mode is designed
-  for portrait phones.
+- Single passage: 60-minute countdown; at zero an alert offers 提交 now or
+  keep going (warn mode — no forced auto-submit).
+- Suite: one shared 60-minute countdown across all three passages; at zero
+  the current passage auto-submits.
+
+## Question types → native controls
+
+| Type | Control |
+|---|---|
+| true-false-not-given / yes-no-not-given | 3-way segmented choice |
+| multiple-choice-single | option list (radio) |
+| multiple-choice-choose-2-3 | checkbox list, howMany shown; over-selection zeroes the group at score time and warns in UI |
+| heading-matching / matching-features / matching-information / matching-sentence-endings / classification | tap-to-assign picker (roman numerals i–x stay lowercase) |
+| summary / note / sentence / table / flow-chart completion | text fields in native rows/cells; word-limit hint as placeholder |
+| diagram-labelling | bundled diagram image above its blanks |
+| short-answer | text fields |
+| word-bank completion | tappable word chips fill the focused blank (typing also allowed) |
+| mixed groups (6) | sub-tasks rendered sequentially in the same questions card |
+
+## Build / sign
+
+Requires Xcode 16.4 (16.2's iOS 18.2 SDK has no matching simulator runtime
+on the macos-15 runner, which breaks the build). The project has no
+`Assets.xcassets` / app icon — asset catalogs broke cloud builds before.
+
+Local build (unsigned):
+
+```sh
+xcodebuild -project IELTSAtlasApp.xcodeproj -scheme IELTSAtlasApp \
+  -configuration Release -sdk iphoneos -destination "generic/platform=iOS" \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO build
+```
+
+Cloud build: push to GitHub; the workflow in
+`.github/workflows/ios-unsigned-ipa.yml` downloads the official ZIP, verifies
+its SHA-256, regenerates `Exams.json` + `Media`, builds unsigned, and uploads
+the `unsigned-ipa` artifact. Sign the `.ipa` yourself (AltStore / SideStore /
+TrollStore / personal developer certificate) — it will not install unsigned.
+
+## Credit and licence
+
+Data: [sallowayma-git/IELTS-practice](https://github.com/sallowayma-git/IELTS-practice),
+v0.6.3.2, GPL-3.0. This app is for **personal use only** — do not publicly
+redistribute the bundled exam data.
