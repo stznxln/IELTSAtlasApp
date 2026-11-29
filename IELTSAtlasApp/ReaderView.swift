@@ -1,10 +1,11 @@
 // ReaderView.swift — the core reading screen.
 // In-hierarchy view (pushed on the navigation stack, never a modal):
-// fullscreen native passage + a bottom questions panel (not a modal sheet,
-// so the passage above the panel stays scrollable, tappable and
-// double-tappable). Only dragging the panel's header resizes it; scrolling
-// the questions never does. The panel opens at 45% of the screen height and
-// can be dragged to any height up to 95%; dragging it below 45% closes it.
+// fullscreen native passage + the questions as a sheet (two detents,
+// 45% / 95%, and the passage behind it stays scrollable, tappable and
+// double-tappable while it is up — the sheet does not block it).
+// A clear left-to-right drag anywhere on the passage goes back; in suite
+// mode the same drag moves between the three passages. Leaving without
+// submitting saves the work as a draft, and reopening offers to resume.
 // Long-press a word in the questions to look it up in the system dictionary:
 // all question text (stems, statements, options, assign stems, completion
 // text) is a selectable UITextView, so the system's own long-press selects
@@ -29,17 +30,34 @@ final class SuiteSession: ObservableObject {
     let id: String
     var exams: [Exam]
     @Published var currentIndex = 0
-    let anchor = Date()
+    let anchor: Date
     @Published var pausedSeconds: TimeInterval = 0
     private var pausedAt: Date?
     var resultsByExam: [String: [QuestionResult]] = [:]
     var answersByExam: [String: [String: [String]]] = [:]
     var elapsedByExam: [String: Int] = [:]
     var isPaused = false
+    /// Set when all three passages are submitted and the combined score
+    /// is shown; the reader then must not save a draft for this session.
+    var isComplete = false
 
     init(exams: [Exam]) {
         self.id = "suite_" + String(Int(Date().timeIntervalSince1970), radix: 36) + "_" + UUID().uuidString.prefix(6)
         self.exams = exams
+        self.anchor = Date()
+    }
+
+    /// Restore a suite from a saved draft: the anchor is back-dated so the
+    /// shared 60-minute countdown resumes where it left off, and the
+    /// already-submitted passages keep their results toward the combined
+    /// score.
+    init(draft: SuiteDraft, exams: [Exam]) {
+        self.id = draft.sessionId
+        self.exams = exams
+        self.currentIndex = draft.currentIndex
+        self.answersByExam = draft.answersByExam
+        self.resultsByExam = draft.resultsByExam
+        self.anchor = Date().addingTimeInterval(TimeInterval(-draft.elapsedSeconds))
     }
     var remainingSeconds: Int {
         max(0, 3600 - Int(Date().timeIntervalSince(anchor) - pausedSeconds))
@@ -320,8 +338,15 @@ struct ReaderView: View {
 
     @State private var answers: [String: [String]] = [:]
     @State private var showQuestions = false
-    @State private var panelHeightFraction: CGFloat = 0.45  // questions panel visible height, fraction of screen (opens at 45%)
-    @State private var dragBaseFraction: CGFloat = 0.45     // panel height when the current header drag started
+    /// Set once the resume check has run, so re-appearing (e.g. after the
+    /// dictionary sheet closes) does not ask about the draft again.
+    @State private var resumeChecked = false
+    /// The unfinished single-reading draft found on open, if any; the
+    /// resume alert offers to continue from it or start over.
+    @State private var resumeDraft: SingleDraft?
+    /// Set when this reading was submitted, so leaving afterwards does not
+    /// save a draft for work that is already a finished record.
+    @State private var didSubmit = false
     /// All alerts go through this one state: SwiftUI only honours ONE
     /// .alert per view — extra .alert modifiers are silently ignored, which
     /// is why the dictionary alert never appeared in v7 (it was shadowed by
@@ -339,9 +364,11 @@ struct ReaderView: View {
     /// The single alert this screen can show (see activeAlert).
     private enum ReaderAlert: Identifiable {
         case submitConfirm
+        case resumeDraft
         var id: String {
             switch self {
             case .submitConfirm: return "submitConfirm"
+            case .resumeDraft: return "resumeDraft"
             }
         }
     }
@@ -374,23 +401,16 @@ struct ReaderView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                passageView
-                if showQuestions && !showScore {
-                    questionsPanel(screenHeight: geo.size.height)
-                        .transition(.move(edge: .bottom))
-                }
-                if showScore { scoreOverlay }
-            }
-            .animation(.easeInOut, value: showQuestions)
-            .coordinateSpace(name: "readerSpace")
+        ZStack(alignment: .bottom) {
+            passageView
+                // Swipe anywhere to go back: a clear left-to-right
+                // drag, from any point on the screen (not just the
+                // left edge), returns to the previous screen. In suite
+                // mode the same drag moves between passages instead
+                // (right-to-left goes to the next one).
+                .simultaneousGesture(swipeGesture)
+            if showScore { scoreOverlay }
         }
-        // The questions panel is a frame anchored at the bottom: it must
-        // reach the very bottom edge of the screen, not stop at the bottom
-        // safe area (home-indicator strip), or the passage shows through
-        // below it. Ignoring the bottom safe area extends the panel's
-        // frame down to the screen edge.
         .ignoresSafeArea(edges: .bottom)
         .navigationBarBackButtonHidden(true)
         // The library uses a large title; without .inline this screen would
@@ -406,7 +426,25 @@ struct ReaderView: View {
                 Button { dismiss() } label: { Label("返回", systemImage: "chevron.left") }
             }
             ToolbarItem(placement: .principal) {
-                Text(exam.title).font(.headline).lineLimit(1)
+                if let session = suiteSession {
+                    // Suite mode: which passage this is, with buttons to
+                    // move to the previous / next one (the swipe does the
+                    // same thing).
+                    HStack(spacing: 10) {
+                        Button { switchSuitePassage(to: session.currentIndex - 1) } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .disabled(session.currentIndex == 0)
+                        Text("第 \(session.currentIndex + 1)/\(session.exams.count) 篇")
+                            .font(.headline)
+                        Button { switchSuitePassage(to: session.currentIndex + 1) } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(session.currentIndex >= session.exams.count - 1)
+                    }
+                } else {
+                    Text(exam.title).font(.headline).lineLimit(1)
+                }
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 12) {
@@ -430,19 +468,59 @@ struct ReaderView: View {
                     primaryButton: .destructive(Text("提交")) { submit() },
                     secondaryButton: .cancel(Text("取消"))
                 )
+            case .resumeDraft:
+                return Alert(
+                    title: Text("继续上次的练习？"),
+                    message: Text("这篇阅读上次做到一半（已作答 \(resumeDraft?.answers.count ?? 0) 题，用时 \(resumeDraft?.elapsedSeconds ?? 0) 秒），要从上次的地方继续，还是重新开始？"),
+                    primaryButton: .default(Text("继续")) {
+                        if let draft = resumeDraft {
+                            answers = draft.answers
+                            elapsedSeconds = draft.elapsedSeconds
+                        }
+                        resumeDraft = nil
+                    },
+                    secondaryButton: .destructive(Text("重新开始")) {
+                        recordStore.clearSingleDraft(examId: exam.examId)
+                        resumeDraft = nil
+                    }
+                )
             }
         }
+        // The questions panel is a sheet, like the dictionary popup:
+        // it slides up with the system's own smooth animation and can be
+        // dragged between 45% and 95% of the screen height. Unlike a
+        // normal sheet it does NOT block the passage behind it — the
+        // reader can keep scrolling and tapping the passage while it is
+        // up, and it only closes from the X button or a drag down.
+        .sheet(isPresented: $showQuestions) {
+            questionsSheetContent
+                .presentationDetents([.fraction(0.45), .fraction(0.95)])
+                .presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled)
+                // The dictionary popup from a word inside the questions:
+                // it is presented by the questions sheet itself, so it
+                // appears on top of the panel. (The reader's own
+                // dictionary sheet below only fires while this panel is
+                // closed, so the two never compete for one lookup.)
+                .sheet(item: $lookupRequest) { request in
+                    DictionaryPopupView(word: request.word)
+                        .presentationDetents([.medium])
+                }
+        }
         // Long-press dictionary popup: a small sheet with the word's
-        // English definitions from the bundled dictionary.
-        .sheet(item: $lookupRequest) { request in
+        // English definitions from the bundled dictionary. It only fires
+        // while the questions panel is closed (see above); a lookup from
+        // inside the panel is presented by the panel sheet instead.
+        .sheet(item: Binding(
+            get: { showQuestions ? nil : lookupRequest },
+            set: { lookupRequest = $0 }
+        )) { request in
             DictionaryPopupView(word: request.word)
                 .presentationDetents([.medium])
         }
         .onAppear { onAppear() }
+        .onDisappear { saveDraftIfNeeded() }
         .onReceive(ticker) { _ in tick() }
-        .onChange(of: showQuestions) { isOpen in
-            if isOpen { panelHeightFraction = 0.45; dragBaseFraction = 0.45 }
-        }
     }
 
     private var passageView: some View {
@@ -536,16 +614,18 @@ struct ReaderView: View {
         UserDefaults.standard.set(Array(wordHighlights).sorted(), forKey: wordHighlightsKey)
     }
 
-    // MARK: - Questions panel (bottom panel, not a modal sheet, so the
-    // passage above it stays scrollable, tappable and double-tappable)
+    // MARK: - Questions panel (a sheet with two detents, 45% / 95%,
+    // so the passage behind it stays scrollable and tappable)
 
-    private let maxPanelFraction: CGFloat = 0.95  // panel can be dragged up to 95% of the screen
-    private let minPanelFraction: CGFloat = 0.45  // opens at 45%; dragging below this closes it
-
-    private func questionsPanel(screenHeight: CGFloat) -> some View {
+    /// The questions panel, now the content of a sheet (see body): the
+    /// sheet itself supplies the slide-up animation, the drag handle and
+    /// the two heights (45% / 95%), so this is just the header row and
+    /// the questions list. The header keeps the question-number circles,
+    /// the answered count and the close button; the list keeps the 40pt
+    /// bottom padding so the last row scrolls fully into view.
+    private var questionsSheetContent: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
-                Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 60, height: 6).padding(.top, 10)
                 HStack {
                     Text("题目").font(.headline)
                     // The question-number circles live in the header row
@@ -562,8 +642,6 @@ struct ReaderView: View {
                 .padding(.horizontal).padding(.top, 6)
                 .padding(.bottom, 8)
             }
-            .contentShape(Rectangle())
-            .gesture(panelResizeGesture(screenHeight: screenHeight))
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -585,41 +663,6 @@ struct ReaderView: View {
                 .padding(.bottom, 40)
             }
         }
-        .frame(height: screenHeight * panelHeightFraction)
-        // Solid panel background again: the v16 transparent panel was a
-        // step too far — the user wants the panel back to a solid sheet,
-        // as in v15. (The v15 40pt bottom padding stays, so the last row
-        // still scrolls fully into view.)
-        .background(Color(.systemBackground))
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
-        .shadow(radius: 12)
-    }
-
-    /// Only the panel header drag resizes the panel. The drag is measured
-    /// from the finger's absolute position in the stable reader coordinate
-    /// space: a translation measured in the header's own space jumps, because
-    /// the header moves as the panel resizes. It stays wherever the drag ends
-    /// (free positioning between 45% and 95% of the screen height); dragging
-    /// it below 45% and releasing closes the panel. Scrolling the questions
-    /// inside never resizes it.
-    private func panelResizeGesture(screenHeight: CGFloat) -> some Gesture {
-        DragGesture(coordinateSpace: .named("readerSpace"))
-            .onChanged { value in
-                // Panel top edge when the drag started, in reader space.
-                let topAtStart = screenHeight * (1 - dragBaseFraction)
-                // How far below the panel top the finger grabbed; keeping it
-                // stops the panel snapping to the finger at drag start.
-                let grabOffset = value.startLocation.y - topAtStart
-                let top = value.location.y - grabOffset
-                panelHeightFraction = min(maxPanelFraction, max(0, (screenHeight - top) / screenHeight))
-            }
-            .onEnded { _ in
-                if panelHeightFraction < minPanelFraction {
-                    showQuestions = false
-                } else {
-                    dragBaseFraction = panelHeightFraction
-                }
-            }
     }
 
     /// The question-number circles, shown inline in the panel header row
@@ -674,6 +717,89 @@ struct ReaderView: View {
         } else if let session = suiteSession, let saved = session.answersByExam[exam.examId] {
             answers = saved
         }
+        // Single reading: if this exam was left unfinished, offer to
+        // pick it up where it was left off. Only asked once per open,
+        // so re-appearing (e.g. after the dictionary sheet closes)
+        // does not ask again.
+        if !resumeChecked {
+            resumeChecked = true
+            if case .single = context,
+               let draft = recordStore.singleDraft(for: exam.examId),
+               !draft.answers.isEmpty || draft.elapsedSeconds > 0 {
+                resumeDraft = draft
+                activeAlert = .resumeDraft
+            }
+        }
+    }
+
+    /// Save the unfinished work when the reader leaves without
+    /// submitting, so it can be resumed later. Single readings save
+    /// their answers and time; suites save the whole session (which
+    /// passage, the answers per passage, the submitted results and the
+    /// time spent). A submitted single reading and a finished suite
+    /// are already finished records, so nothing is saved for them.
+    private func saveDraftIfNeeded() {
+        guard !isReview, !didSubmit else { return }
+        switch context {
+        case .single:
+            if !answers.isEmpty || elapsedSeconds > 0 {
+                recordStore.saveSingleDraft(SingleDraft(
+                    examId: exam.examId, answers: answers,
+                    elapsedSeconds: elapsedSeconds, date: Date()))
+            }
+        case .suite(let session, _):
+            guard !session.isComplete else { return }
+            session.answersByExam[exam.examId] = answers
+            recordStore.saveSuiteDraft(SuiteDraft(
+                sessionId: session.id,
+                examIds: session.exams.map { $0.examId },
+                currentIndex: session.currentIndex,
+                answersByExam: session.answersByExam,
+                resultsByExam: session.resultsByExam,
+                elapsedSeconds: session.elapsedSeconds,
+                date: Date()))
+        case .review:
+            break
+        }
+    }
+
+    /// Move to another passage of the suite, keeping the answers of the
+    /// passage being left. The suite screen rebuilds this reader for the
+    /// new passage, which loads that passage's saved answers on appear.
+    private func switchSuitePassage(to index: Int) {
+        guard let session = suiteSession,
+              index >= 0, index < session.exams.count,
+              index != session.currentIndex else { return }
+        session.answersByExam[exam.examId] = answers
+        session.currentIndex = index
+    }
+
+    /// A clear horizontal drag anywhere on the passage. Left-to-right
+    /// goes back (single mode), or to the previous passage in a suite
+    /// (from the first passage it goes back). Right-to-left moves to
+    /// the next passage in a suite. Vertical scrolling is untouched:
+    /// the drag must be mostly sideways and far enough to count.
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > 80, abs(dx) > abs(dy) * 1.5 else { return }
+                if dx > 0 {
+                    if let session = suiteSession {
+                        if session.currentIndex > 0 {
+                            switchSuitePassage(to: session.currentIndex - 1)
+                        } else {
+                            dismiss()
+                        }
+                    } else {
+                        dismiss()
+                    }
+                } else if let session = suiteSession,
+                          session.currentIndex < session.exams.count - 1 {
+                    switchSuitePassage(to: session.currentIndex + 1)
+                }
+            }
     }
 
     private func togglePause() {
@@ -699,8 +825,14 @@ struct ReaderView: View {
     private func submit() {
         let results = Scorer.score(exam: exam, answers: answers)
         let elapsed = suiteSession.map { $0.elapsedSeconds } ?? elapsedSeconds
+        didSubmit = true
+        // The questions sheet closes so the score (or the next passage
+        // in a suite) is visible.
+        showQuestions = false
         switch context {
         case .single(let onSubmit):
+            // Submitted: the unfinished draft for this exam is done.
+            recordStore.clearSingleDraft(examId: exam.examId)
             scoreResults = results
             showScore = true
             onSubmit(results, answers, elapsed)

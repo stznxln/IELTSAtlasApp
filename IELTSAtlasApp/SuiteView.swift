@@ -13,6 +13,8 @@ struct SuiteView: View {
     @State private var picked: [String: Exam] = [:]  // category -> exam
     @State private var combinedResults: [(exam: Exam, results: [QuestionResult])] = []
     @State private var showCombinedScore = false
+    /// A finished suite record tapped for its score breakdown.
+    @State private var scoreRecord: PracticeRecord?
 
     var body: some View {
         NavigationStack {
@@ -28,6 +30,7 @@ struct SuiteView: View {
                     Text("进行中：第 \(session.currentIndex + 1)/3 篇")
                         .font(.subheadline).foregroundColor(.secondary)
                 }
+                suiteRecordsSection
                 Spacer()
             }
             .padding()
@@ -54,6 +57,11 @@ struct SuiteView: View {
                     combinedResults = []
                 }
             }
+            .sheet(item: $scoreRecord) { record in
+                CombinedScoreView(entries: entries(for: record), sessionId: record.suiteSessionId ?? "") {
+                    scoreRecord = nil
+                }
+            }
         }
     }
 
@@ -66,10 +74,24 @@ struct SuiteView: View {
 
     private func advance() {
         guard let session = session else { return }
-        if session.currentIndex < session.exams.count - 1 {
-            session.currentIndex += 1
+        // Move to the next passage that has not been submitted yet
+        // (searching forward from the current one, then wrapping around),
+        // so passages can be done in any order and re-submitted.
+        let n = session.exams.count
+        var next: Int?
+        for step in 1...n {
+            let idx = (session.currentIndex + step) % n
+            if session.resultsByExam[session.exams[idx].examId] == nil {
+                next = idx
+                break
+            }
+        }
+        if let next = next {
+            session.currentIndex = next
         } else {
             // All three done: build the combined record (plain sums, no weighting).
+            session.isComplete = true
+            recordStore.clearSuiteDraft(sessionId: session.id)
             combinedResults = session.exams.compactMap { exam in
                 session.resultsByExam[exam.examId].map { (exam, $0) }
             }
@@ -94,6 +116,75 @@ struct SuiteView: View {
                 results: allResults, answers: allAnswers)
             recordStore.add(record)
             showCombinedScore = true
+        }
+    }
+
+    /// Resume an unfinished suite: rebuild the session (same three exams,
+    /// same place, same answers and results, countdown where it left off)
+    /// and open the reader at the saved passage.
+    private func resumeDraft(_ draft: SuiteDraft) {
+        let exams = draft.examIds.compactMap { dataStore.exam(id: $0) }
+        guard exams.count == draft.examIds.count else { return }
+        combinedResults = []
+        showCombinedScore = false
+        session = SuiteSession(draft: draft, exams: exams)
+    }
+
+    /// Per-exam results for a finished suite record, rebuilt from the
+    /// record (its answers are keyed "examId::questionId").
+    private func entries(for record: PracticeRecord) -> [(exam: Exam, results: [QuestionResult])] {
+        let examIds = Set(record.answers.keys.compactMap { $0.split(separator: "::").first.map(String.init) })
+        return examIds.compactMap { id in
+            guard let exam = dataStore.exam(id: id) else { return nil }
+            let qids = Set(exam.questionOrder)
+            return (exam, record.results.filter { qids.contains($0.questionId) })
+        }.sorted { $0.exam.category < $1.exam.category }
+    }
+
+    /// The suite history under the practice buttons: unfinished suites
+    /// (tap to resume where they were left) and finished ones (tap for
+    /// the score breakdown).
+    private var suiteRecordsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("套题记录").font(.headline)
+            let drafts = recordStore.sortedSuiteDrafts
+            let finished = recordStore.suiteRecords
+            if drafts.isEmpty && finished.isEmpty {
+                Text("还没有套题记录。做完一套或中途返回后，这里会出现记录。")
+                    .font(.subheadline).foregroundColor(.secondary)
+            }
+            ForEach(drafts) { draft in
+                Button { resumeDraft(draft) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(draft.date, style: .date) 套题练习")
+                                .font(.body)
+                            Text("未完成 · 第 \(draft.currentIndex + 1)/\(draft.examIds.count) 篇 · 用时 \(draft.elapsedSeconds / 60) 分 \(draft.elapsedSeconds % 60) 秒")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Text("继续").font(.subheadline).fontWeight(.semibold)
+                            .foregroundColor(.blue)
+                    }
+                }
+                .buttonStyle(.plain)
+                Divider()
+            }
+            ForEach(finished) { record in
+                Button { scoreRecord = record } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.examTitle).font(.body)
+                            Text("\(record.date, style: .date) · 已完成 · 用时 \(record.elapsedSeconds / 60) 分 \(record.elapsedSeconds % 60) 秒")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Text(record.scoreText).fontWeight(.semibold)
+                    }
+                }
+                .buttonStyle(.plain)
+                Divider()
+            }
         }
     }
 }

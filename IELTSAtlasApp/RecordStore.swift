@@ -5,6 +5,12 @@ import Combine
 
 final class RecordStore: ObservableObject {
     @Published private(set) var records: [PracticeRecord] = []
+    /// Unfinished single readings, keyed by examId. Saved when the reader
+    /// leaves without submitting; cleared when that exam is submitted.
+    @Published private(set) var singleDrafts: [String: SingleDraft] = [:]
+    /// Unfinished suites, keyed by sessionId. Saved when the reader leaves
+    /// without finishing the suite; cleared when the suite is submitted.
+    @Published private(set) var suiteDrafts: [String: SuiteDraft] = [:]
 
     private var fileURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -12,7 +18,17 @@ final class RecordStore: ObservableObject {
         return dir.appendingPathComponent("IELTSAtlasRecords.json")
     }
 
-    init() { load() }
+    private var singleDraftsURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return dir.appendingPathComponent("IELTSAtlasSingleDrafts.json")
+    }
+
+    private var suiteDraftsURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return dir.appendingPathComponent("IELTSAtlasSuiteDrafts.json")
+    }
+
+    init() { load(); loadDrafts() }
 
     func load() {
         guard let data = try? Data(contentsOf: fileURL) else { records = []; return }
@@ -24,6 +40,61 @@ final class RecordStore: ObservableObject {
         if let data = try? JSONEncoder().encode(records) {
             try? data.write(to: fileURL, options: .atomic)
         }
+    }
+
+    // MARK: - Drafts
+
+    private func loadDrafts() {
+        if let data = try? Data(contentsOf: singleDraftsURL),
+           let decoded = try? JSONDecoder().decode([String: SingleDraft].self, from: data) {
+            singleDrafts = decoded
+        }
+        if let data = try? Data(contentsOf: suiteDraftsURL),
+           let decoded = try? JSONDecoder().decode([String: SuiteDraft].self, from: data) {
+            suiteDrafts = decoded
+        }
+    }
+
+    private func saveSingleDrafts() {
+        if let data = try? JSONEncoder().encode(singleDrafts) {
+            try? data.write(to: singleDraftsURL, options: .atomic)
+        }
+    }
+
+    private func saveSuiteDrafts() {
+        if let data = try? JSONEncoder().encode(suiteDrafts) {
+            try? data.write(to: suiteDraftsURL, options: .atomic)
+        }
+    }
+
+    func saveSingleDraft(_ draft: SingleDraft) {
+        singleDrafts[draft.examId] = draft
+        saveSingleDrafts()
+    }
+
+    func clearSingleDraft(examId: String) {
+        singleDrafts.removeValue(forKey: examId)
+        saveSingleDrafts()
+    }
+
+    func singleDraft(for examId: String) -> SingleDraft? { singleDrafts[examId] }
+
+    func saveSuiteDraft(_ draft: SuiteDraft) {
+        suiteDrafts[draft.sessionId] = draft
+        saveSuiteDrafts()
+    }
+
+    func clearSuiteDraft(sessionId: String) {
+        suiteDrafts.removeValue(forKey: sessionId)
+        saveSuiteDrafts()
+    }
+
+    var sortedSuiteDrafts: [SuiteDraft] {
+        suiteDrafts.values.sorted { $0.date > $1.date }
+    }
+
+    var suiteRecords: [PracticeRecord] {
+        records.filter { $0.mode == "suite" }
     }
 
     func add(_ record: PracticeRecord) {

@@ -352,3 +352,31 @@ struct PracticeRecord: Codable, Identifiable, Hashable {
     var accuracy: Double { total > 0 ? Double(correct) / Double(total) : 0 }
     var scoreText: String { "\(correct)/\(total)" }
 }
+
+// MARK: - In-progress drafts (unsubmitted work, resumable)
+
+// A single reading left unfinished: the answers so far and the time spent.
+// Saved when the reader leaves without submitting; cleared on submit.
+struct SingleDraft: Codable, Identifiable, Hashable {
+    let examId: String
+    var id: String { examId }
+    var answers: [String: [String]]
+    var elapsedSeconds: Int
+    var date: Date
+}
+
+// A suite left unfinished: which three exams, where the reader was, the
+// answers per exam and the time spent. Saved when the reader leaves
+// without finishing the suite; cleared when the suite is submitted.
+// resultsByExam keeps the passages already submitted in this session, so
+// a resumed suite still counts them toward the combined score.
+struct SuiteDraft: Codable, Identifiable, Hashable {
+    let sessionId: String
+    var id: String { sessionId }
+    var examIds: [String]
+    var currentIndex: Int
+    var answersByExam: [String: [String: [String]]]
+    var resultsByExam: [String: [QuestionResult]]
+    var elapsedSeconds: Int
+    var date: Date
+}
