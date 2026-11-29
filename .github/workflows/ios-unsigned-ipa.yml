@@ -55,6 +55,14 @@ jobs:
             sudo xcode-select -s $(ls -d /Applications/Xcode*.app | head -n 1)/Contents/Developer
           xcodebuild -version
 
+      - name: Install ffmpeg (for AVIF diagram conversion)
+        # The converter turns the fish diagram (AVIF) into PNG. macOS
+        # runners do NOT ship ffmpeg, so without this the converter falls
+        # back to copying the .avif as-is, the Media PNG count check below
+        # fails (3 instead of 4), and the build stops here. (This is what
+        # failed run #20: converter itself printed "OK: coverage complete".)
+        run: brew install ffmpeg
+
       - name: Download IELTS data and regenerate Exams.json (official release v0.6.3.2)
         run: |
           set -e
