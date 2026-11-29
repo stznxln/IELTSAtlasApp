@@ -78,7 +78,7 @@ final class SuiteSession: ObservableObject {
 
 enum ReaderContext {
     case single(onSubmit: ([QuestionResult], [String: [String]], Int) -> Void)
-    case suite(session: SuiteSession, onAdvance: () -> Void)
+    case suite(session: SuiteSession, onAdvance: () -> Void, onSwitch: (Int) -> Void)
     case review(record: PracticeRecord)
 }
 
@@ -351,6 +351,11 @@ struct ReaderView: View {
     /// The unfinished single-reading draft found on open, if any; the
     /// resume alert offers to continue from it or start over.
     @State private var resumeDraft: SingleDraft?
+    /// The submitted record being viewed, if this exam was already
+    /// submitted and has no unfinished draft: opening it shows the last
+    /// record directly (answers + score) instead of a fresh attempt, and
+    /// the top-right button becomes 重做. Nil while doing a fresh attempt.
+    @State private var viewingRecord: PracticeRecord?
     /// Set when this reading was submitted, so leaving afterwards does not
     /// save a draft for work that is already a finished record.
     @State private var didSubmit = false
@@ -394,7 +399,14 @@ struct ReaderView: View {
 
     private var isReview: Bool { if case .review = context { return true }; return false }
     private var reviewRecord: PracticeRecord? { if case .review(let r) = context { return r }; return nil }
-    private var suiteSession: SuiteSession? { if case .suite(let s, _) = context { return s }; return nil }
+    private var suiteSession: SuiteSession? { if case .suite(let s, _, _) = context { return s }; return nil }
+
+    /// The suite's passage-switch callback (SuiteView): it updates the
+    /// suite's current index AND the SuiteView's own state, so the
+    /// navigation destination rebuilds for the new passage.
+    private var onSwitchPassage: ((Int) -> Void)? {
+        if case .suite(_, _, let onSwitch) = context { return onSwitch }; return nil
+    }
 
     private var timerText: String {
         let s = suiteSession?.remainingSeconds ?? elapsedSeconds
@@ -475,8 +487,15 @@ struct ReaderView: View {
                         Button(timerText) { togglePause() }
                             .font(.system(.body, design: .monospaced))
                             .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
-                        Button("提交") { activeAlert = .submitConfirm }
-                            .fontWeight(.semibold)
+                        if viewingRecord != nil {
+                            // This exam was already submitted and the last
+                            // record is on screen: redo it from scratch.
+                            Button("重做") { redo() }
+                                .fontWeight(.semibold)
+                        } else {
+                            Button("提交") { activeAlert = .submitConfirm }
+                                .fontWeight(.semibold)
+                        }
                     }
                 }
             }
@@ -501,7 +520,7 @@ struct ReaderView: View {
                         }
                         resumeDraft = nil
                     },
-                    secondaryButton: .destructive(Text("重新开始")) {
+                    secondaryButton: .destructive(Text("重做")) {
                         recordStore.clearSingleDraft(examId: exam.examId)
                         resumeDraft = nil
                     }
@@ -658,7 +677,7 @@ struct ReaderView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     ForEach(exam.flattenedGroups) { group in
                         GroupQuestionsView(group: group, exam: exam, answers: $answers,
-                                           isReview: isReview, reviewRecord: reviewRecord,
+                                           isReview: isReview || viewingRecord != nil, reviewRecord: viewingRecord ?? reviewRecord,
                                            activeBlankKey: $activeBlankKey, focusedField: $focusedField,
                                            onWordSelected: { word in lookupRequest = LookupRequest(word: word) })
                             .id("group-\(group.id)")
@@ -763,13 +782,36 @@ struct ReaderView: View {
         // does not ask again.
         if !resumeChecked {
             resumeChecked = true
-            if case .single = context,
-               let draft = recordStore.singleDraft(for: exam.examId),
-               !draft.answers.isEmpty || draft.elapsedSeconds > 0 {
-                resumeDraft = draft
-                activeAlert = .resumeDraft
+            if case .single = context {
+                if let draft = recordStore.singleDraft(for: exam.examId),
+                   !draft.answers.isEmpty || draft.elapsedSeconds > 0 {
+                    resumeDraft = draft
+                    activeAlert = .resumeDraft
+                } else if let record = recordStore.latestRecord(for: exam.examId) {
+                    // Already submitted and nothing unfinished: show the
+                    // last record directly (answers + score), no prompt.
+                    // The top-right button is 重做 for a fresh attempt.
+                    viewingRecord = record
+                    answers = record.answers
+                    scoreResults = record.results
+                    elapsedSeconds = record.elapsedSeconds
+                    showScore = true
+                }
             }
         }
+    }
+
+    /// Start this reading over from scratch: clear the viewed record,
+    /// the answers and the timer, and hide the score, so it becomes a
+    /// fresh attempt (the top-right button turns back into 提交).
+    private func redo() {
+        viewingRecord = nil
+        answers = [:]
+        elapsedSeconds = 0
+        scoreResults = []
+        showScore = false
+        didSubmit = false
+        timerExpiredHandled = false
     }
 
     /// Save the unfinished work when the reader leaves without
@@ -779,7 +821,7 @@ struct ReaderView: View {
     /// time spent). A submitted single reading and a finished suite
     /// are already finished records, so nothing is saved for them.
     private func saveDraftIfNeeded() {
-        guard !isReview, !didSubmit else { return }
+        guard !isReview, !didSubmit, viewingRecord == nil else { return }
         switch context {
         case .single:
             if !answers.isEmpty || elapsedSeconds > 0 {
@@ -787,7 +829,7 @@ struct ReaderView: View {
                     examId: exam.examId, answers: answers,
                     elapsedSeconds: elapsedSeconds, date: Date()))
             }
-        case .suite(let session, _):
+        case .suite(let session, _, _):
             guard !session.isComplete else { return }
             session.answersByExam[exam.examId] = answers
             recordStore.saveSuiteDraft(SuiteDraft(
@@ -804,14 +846,17 @@ struct ReaderView: View {
     }
 
     /// Move to another passage of the suite, keeping the answers of the
-    /// passage being left. The suite screen rebuilds this reader for the
-    /// new passage, which loads that passage's saved answers on appear.
+    /// passage being left. The switch goes through the suite screen's
+    /// callback (onSwitch), which updates the suite's current index AND
+    /// the suite screen's own state, so its navigation destination
+    /// rebuilds this reader for the new passage (which loads that
+    /// passage's saved answers on appear).
     private func switchSuitePassage(to index: Int) {
         guard let session = suiteSession,
               index >= 0, index < session.exams.count,
               index != session.currentIndex else { return }
         session.answersByExam[exam.examId] = answers
-        session.currentIndex = index
+        onSwitchPassage?(index)
     }
 
     /// A clear horizontal drag anywhere on the passage. Left-to-right
@@ -848,7 +893,7 @@ struct ReaderView: View {
     }
 
     private func tick() {
-        guard !isReview, !showScore else { return }
+        guard !isReview, !showScore, viewingRecord == nil else { return }
         if let session = suiteSession {
             if session.remainingSeconds <= 0 && !timerExpiredHandled {
                 timerExpiredHandled = true
@@ -876,7 +921,7 @@ struct ReaderView: View {
             scoreResults = results
             showScore = true
             onSubmit(results, answers, elapsed)
-        case .suite(let session, let onAdvance):
+        case .suite(let session, let onAdvance, _):
             session.resultsByExam[exam.examId] = results
             session.answersByExam[exam.examId] = answers
             session.elapsedByExam[exam.examId] = elapsed

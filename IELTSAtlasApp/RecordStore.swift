@@ -107,6 +107,12 @@ final class RecordStore: ObservableObject {
         records.filter { $0.examId == examId }.max { $0.accuracy < $1.accuracy }
     }
 
+    /// The most recent submitted record for an exam, if it was ever
+    /// submitted (records are kept newest first).
+    func latestRecord(for examId: String) -> PracticeRecord? {
+        records.first { $0.examId == examId }
+    }
+
     func hasPractised(_ examId: String) -> Bool {
         records.contains { $0.examId == examId }
     }

@@ -9,6 +9,12 @@ struct SuiteView: View {
     @EnvironmentObject private var recordStore: RecordStore
 
     @State private var session: SuiteSession?
+    /// Which passage the navigation destination is showing. The session
+    /// is an ObservableObject held in @State, so the suite screen does
+    /// NOT re-render when the session's own currentIndex changes — that
+    /// is why tapping 下一篇 or swiping did nothing. This @State mirrors
+    /// it and drives the destination instead; goToPassage updates both.
+    @State private var displayedIndex = 0
     @State private var showPicker = false
     @State private var picked: [String: Exam] = [:]  // category -> exam
     @State private var combinedResults: [(exam: Exam, results: [QuestionResult])] = []
@@ -38,15 +44,16 @@ struct SuiteView: View {
                 get: { session != nil && !showCombinedScore },
                 set: { if !$0 { session = nil } }
             )) {
-                if let session = session, session.currentIndex < session.exams.count {
-                    ReaderView(exam: session.exams[session.currentIndex],
-                               context: .suite(session: session, onAdvance: advance))
-                        .id(session.exams[session.currentIndex].examId)
+                if let session = session, displayedIndex < session.exams.count {
+                    ReaderView(exam: session.exams[displayedIndex],
+                               context: .suite(session: session, onAdvance: advance, onSwitch: goToPassage))
+                        .id(session.exams[displayedIndex].examId)
                 }
             }
             .sheet(isPresented: $showPicker) {
                 SuitePickerView(picked: $picked, onConfirm: { exams in
                     session = SuiteSession(exams: exams)
+                    displayedIndex = 0
                     showPicker = false
                 })
             }
@@ -69,7 +76,20 @@ struct SuiteView: View {
         let exams = dataStore.randomSuitePick(practisedIds: recordStore.practisedExamIds)
         guard exams.count == 3 else { return }
         session = SuiteSession(exams: exams)
+        displayedIndex = 0
         combinedResults = []
+    }
+
+    /// Switch to another passage of the suite. Updates the session's
+    /// current index and this screen's displayed index together — the
+    /// displayed index is @State, so changing it re-renders this screen
+    /// and rebuilds the navigation destination for the new passage.
+    private func goToPassage(_ index: Int) {
+        guard let session = session,
+              index >= 0, index < session.exams.count,
+              index != session.currentIndex else { return }
+        session.currentIndex = index
+        displayedIndex = index
     }
 
     private func advance() {
@@ -88,6 +108,7 @@ struct SuiteView: View {
         }
         if let next = next {
             session.currentIndex = next
+            displayedIndex = next
         } else {
             // All three done: build the combined record (plain sums, no weighting).
             session.isComplete = true
@@ -128,6 +149,7 @@ struct SuiteView: View {
         combinedResults = []
         showCombinedScore = false
         session = SuiteSession(draft: draft, exams: exams)
+        displayedIndex = draft.currentIndex
     }
 
     /// Per-exam results for a finished suite record, rebuilt from the
