@@ -3,10 +3,12 @@
 // fullscreen native passage + a bottom questions panel (not a modal sheet,
 // so the passage above the panel stays scrollable, tappable and
 // double-tappable). Only dragging the panel's header resizes it; scrolling
-// the questions never does. Question text is selectable: long-press a word
-// for the system Look Up (dictionary). Double-tap a word in the passage to
-// toggle a yellow highlight mark (persisted per exam); double-tap again to
-// clear it.
+// the questions never does. The panel opens at 30% of the screen height and
+// can be dragged to any height up to 95%; dragging it below 30% closes it.
+// Long-press a word in the questions to look it up in the system dictionary
+// (or get an alert when no dictionary is installed). Double-tap a word in
+// the passage to toggle a yellow highlight mark (persisted per exam);
+// double-tap again to clear it.
 import SwiftUI
 import UIKit
 
@@ -116,18 +118,34 @@ struct ReaderView: View {
 
     @State private var answers: [String: [String]] = [:]
     @State private var showQuestions = false
-    @State private var panelHeightFraction: CGFloat = 0.55  // questions panel height, fraction of screen
-    @State private var dragBaseFraction: CGFloat = 0.55     // panel height when the current header drag started
+    @State private var panelHeightFraction: CGFloat = 0.30  // questions panel visible height, fraction of screen (opens at 30%)
+    @State private var dragBaseFraction: CGFloat = 0.30     // panel height when the current header drag started
     @State private var lookupTerm = ""
     @State private var showLookup = false
-    @State private var showNoDefinitionAlert = false
+    /// All alerts go through this one state: SwiftUI only honours ONE
+    /// .alert per view — extra .alert modifiers are silently ignored, which
+    /// is why the dictionary alert never appeared in v7 (it was shadowed by
+    /// the two alerts after it in the modifier chain).
+    @State private var activeAlert: ReaderAlert?
     @State private var wordHighlights: Set<String> = []  // "paraIndex:wordIndex", persisted per exam
     @State private var remainingSeconds = 3600
     @State private var isPaused = false
-    @State private var showExpiryAlert = false
-    @State private var showSubmitConfirm = false
     @State private var showScore = false
     @State private var scoreResults: [QuestionResult] = []
+
+    /// The single alert this screen can show (see activeAlert).
+    private enum ReaderAlert: Identifiable {
+        case noDefinition(term: String)
+        case expiry
+        case submitConfirm
+        var id: String {
+            switch self {
+            case .noDefinition(let term): return "noDefinition-\(term)"
+            case .expiry: return "expiry"
+            case .submitConfirm: return "submitConfirm"
+            }
+        }
+    }
     @State private var highlightParagraph: String?
     @State private var jumpQuestionId: String?
     @State private var activeBlankKey: String?
@@ -161,6 +179,8 @@ struct ReaderView: View {
             .animation(.easeInOut, value: showQuestions)
         }
         .navigationBarBackButtonHidden(true)
+        .toolbarBackground(Color(.systemBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button { dismiss() } label: { Label("返回", systemImage: "chevron.left") }
@@ -175,30 +195,50 @@ struct ReaderView: View {
                         Button(timerText) { togglePause() }
                             .font(.system(.body, design: .monospaced))
                             .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
-                        Button("提交") { showSubmitConfirm = true }
+                        Button("提交") { activeAlert = .submitConfirm }
                             .fontWeight(.semibold)
                     }
                 }
             }
         }
         .sheet(isPresented: $showLookup) { DictionaryLookupView(term: lookupTerm) }
-        .alert("词典里没有这个词", isPresented: $showNoDefinitionAlert) {
-            Button("知道了", role: .cancel) {}
-        } message: {
-            Text("系统词典没有收录 “\(lookupTerm)” 的释义。可以在 iPhone 设置 > 通用 > 词典 里下载一本英语词典后再试。")
+        .alert(item: $activeAlert) { alert in
+            switch alert {
+            case .noDefinition(let term):
+                return Alert(
+                    title: Text("词典里没有这个词"),
+                    message: Text("系统词典没有收录 “\(term)” 的释义。可以在 iPhone 设置 > 通用 > 词典 里下载一本英语词典后再试。"),
+                    dismissButton: .cancel(Text("知道了"))
+                )
+            case .expiry:
+                if suiteSession == nil {
+                    return Alert(
+                        title: Text("时间到"),
+                        message: Text("60 分钟已到。你可以现在提交，也可以继续作答。"),
+                        primaryButton: .default(Text("提交")) { submit() },
+                        secondaryButton: .cancel(Text("继续作答"))
+                    )
+                } else {
+                    return Alert(
+                        title: Text("时间到"),
+                        message: Text("60 分钟已到，本篇将自动提交。"),
+                        dismissButton: .default(Text("提交")) { submit() }
+                    )
+                }
+            case .submitConfirm:
+                return Alert(
+                    title: Text("提交答案？"),
+                    message: Text("提交后可以看到得分与解析。未作答的题目按错误计分。"),
+                    primaryButton: .destructive(Text("提交")) { submit() },
+                    secondaryButton: .cancel(Text("取消"))
+                )
+            }
         }
         .onAppear { onAppear() }
         .onReceive(ticker) { _ in tick() }
-        .alert("时间到", isPresented: $showExpiryAlert) {
-            Button("提交") { submit() }
-            if suiteSession == nil { Button("继续作答", role: .cancel) {} }
-        } message: {
-            Text(suiteSession == nil ? "60 分钟已到。你可以现在提交，也可以继续作答。" : "60 分钟已到，本篇将自动提交。")
+        .onChange(of: showQuestions) { isOpen in
+            if isOpen { panelHeightFraction = 0.30; dragBaseFraction = 0.30 }
         }
-        .alert("提交答案？", isPresented: $showSubmitConfirm) {
-            Button("提交", role: .destructive) { submit() }
-            Button("取消", role: .cancel) {}
-        } message: { Text("提交后可以看到得分与解析。未作答的题目按错误计分。") }
     }
 
     private var passageView: some View {
@@ -275,6 +315,9 @@ struct ReaderView: View {
     /// A long-press always gets a visible response: the dictionary sheet when
     /// an entry exists, otherwise an alert explaining that no English
     /// dictionary is installed (the likely cause when nothing appears).
+    /// The alert goes through activeAlert — a second .alert modifier on this
+    /// view would be silently ignored by SwiftUI, which is what swallowed
+    /// this alert in v7.
     private func showLookup(for word: String) {
         let term = word.trimmingCharacters(in: .punctuationCharacters)
         guard !term.isEmpty else { return }
@@ -282,7 +325,7 @@ struct ReaderView: View {
         if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: term) {
             showLookup = true
         } else {
-            showNoDefinitionAlert = true
+            activeAlert = .noDefinition(term: term)
         }
     }
 
@@ -300,6 +343,9 @@ struct ReaderView: View {
 
     // MARK: - Questions panel (bottom panel, not a modal sheet, so the
     // passage above it stays scrollable, tappable and double-tappable)
+
+    private let maxPanelFraction: CGFloat = 0.95  // panel is always this tall; .offset shows only the bottom part
+    private let minPanelFraction: CGFloat = 0.30  // opens at 30%; dragging below this closes it
 
     private func questionsPanel(screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
@@ -335,23 +381,32 @@ struct ReaderView: View {
                 .padding()
             }
         }
-        .frame(height: screenHeight * panelHeightFraction)
+        // Fixed 95% height, moved with .offset: the panel's layout never
+        // changes while dragging, so the drag tracks the finger smoothly
+        // instead of stuttering on a relayout every frame.
+        .frame(height: screenHeight * maxPanelFraction)
+        .offset(y: screenHeight * (maxPanelFraction - panelHeightFraction))
         .background(Color(.systemBackground))
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
         .shadow(radius: 12)
     }
 
-    /// Only the panel header drag resizes the panel, and it stays wherever
-    /// the drag ends (free positioning between 30% and 95% of the screen
-    /// height); scrolling the questions inside never resizes it.
+    /// Only the panel header drag resizes the panel. It stays wherever the
+    /// drag ends (free positioning between 30% and 95% of the screen height);
+    /// dragging it below 30% and releasing closes the panel. Scrolling the
+    /// questions inside never resizes it.
     private func panelResizeGesture(screenHeight: CGFloat) -> some Gesture {
         DragGesture()
             .onChanged { value in
                 let delta = -value.translation.height / screenHeight
-                panelHeightFraction = min(0.95, max(0.3, dragBaseFraction + delta))
+                panelHeightFraction = min(maxPanelFraction, max(0, dragBaseFraction + delta))
             }
             .onEnded { _ in
-                dragBaseFraction = panelHeightFraction
+                if panelHeightFraction < minPanelFraction {
+                    showQuestions = false
+                } else {
+                    dragBaseFraction = panelHeightFraction
+                }
             }
     }
 
@@ -426,7 +481,7 @@ struct ReaderView: View {
         if remainingSeconds > 0 { remainingSeconds -= 1 }
         if remainingSeconds == 0 && !timerExpiredHandled {
             timerExpiredHandled = true
-            showExpiryAlert = true   // single mode: warn, do not force submit
+            activeAlert = .expiry   // single mode: warn, do not force submit
         }
     }
 
