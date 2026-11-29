@@ -176,17 +176,34 @@ struct SelectableTextView: UIViewRepresentable {
         }
 
         /// The long-press trigger: read the word at the touch point
-        /// directly (tokenizer word range around the nearest character),
-        /// so lookup does not depend on the text view's selection ever
-        /// changing.
+        /// directly, so lookup does not depend on the text view's
+        /// selection ever changing. The word is found by expanding from
+        /// the touched character to the surrounding letters (apostrophes
+        /// inside a word, e.g. "don't", count as part of it). This uses
+        /// plain String indices on purpose: the tokenizer's
+        /// rangeEnclosingPosition needs a UITextDirection, and the SDK
+        /// this project builds with has no .forward/.backward member on
+        /// it, which broke the v12 build.
         @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-            guard recognizer.state == .began, let tv = textView else { return }
+            guard recognizer.state == .began, let tv = textView,
+                  let text = tv.text, !text.isEmpty else { return }
             let point = recognizer.location(in: tv)
             guard let position = tv.closestPosition(to: point) else { return }
-            let tokenizer = tv.tokenizer
-            let wordRange = tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .forward)
-                ?? tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .backward)
-            guard let range = wordRange, let word = tv.text(in: range) else { return }
+            let offset = tv.offset(from: tv.beginningOfDocument, to: position)
+            guard offset >= 0, offset < text.count else { return }
+            let index = text.index(text.startIndex, offsetBy: offset)
+            // Touched a space or punctuation: there is no word here.
+            guard text[index].isLetter else { return }
+            var start = index
+            while start > text.startIndex {
+                let prev = text.index(before: start)
+                if text[prev].isLetter || text[prev] == "'" { start = prev } else { break }
+            }
+            var end = text.index(after: index)
+            while end < text.endIndex {
+                if text[end].isLetter || text[end] == "'" { end = text.index(after: end) } else { break }
+            }
+            let word = String(text[start..<end]).trimmingCharacters(in: .punctuationCharacters)
             reportWord(word)
             // Clear any selection the built-in text interaction made, so
             // the word is not left highlighted after the popup closes.
