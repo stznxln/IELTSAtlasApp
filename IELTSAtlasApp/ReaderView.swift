@@ -1,11 +1,16 @@
 // ReaderView.swift — the core reading screen.
 // In-hierarchy view (pushed on the navigation stack, never a modal):
-// fullscreen native passage + the questions as a sheet (two detents,
-// 45% / 95%, and the passage behind it stays scrollable, tappable and
-// double-tappable while it is up — the sheet does not block it).
-// A clear left-to-right drag anywhere on the passage goes back; in suite
-// mode the same drag moves between the three passages. Leaving without
-// submitting saves the work as a draft, and reopening offers to resume.
+// fullscreen native passage + a bottom questions panel (not a modal sheet,
+// so the passage above the panel stays scrollable, tappable and
+// double-tappable). The panel slides up with a spring, like a sheet, and
+// adjusts freely to any height between 45% and 95% by dragging its header
+// only; scrolling the questions never resizes it, and there is no grabber
+// bar at the top. The question numbers jump to a question without closing
+// the panel, and are only tappable after submitting (before that they just
+// show answered/unanswered). A clear left-to-right drag anywhere on the
+// passage goes back; in suite mode the same drag moves between the three
+// passages. Leaving without submitting saves the work as a draft, and
+// reopening offers to resume.
 // Long-press a word in the questions to look it up in the system dictionary:
 // all question text (stems, statements, options, assign stems, completion
 // text) is a selectable UITextView, so the system's own long-press selects
@@ -338,6 +343,8 @@ struct ReaderView: View {
 
     @State private var answers: [String: [String]] = [:]
     @State private var showQuestions = false
+    @State private var panelHeightFraction: CGFloat = 0.45  // questions panel visible height, fraction of screen (opens at 45%)
+    @State private var dragBaseFraction: CGFloat = 0.45     // panel height when the current header drag started
     /// Set once the resume check has run, so re-appearing (e.g. after the
     /// dictionary sheet closes) does not ask about the draft again.
     @State private var resumeChecked = false
@@ -401,16 +408,31 @@ struct ReaderView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            passageView
-                // Swipe anywhere to go back: a clear left-to-right
-                // drag, from any point on the screen (not just the
-                // left edge), returns to the previous screen. In suite
-                // mode the same drag moves between passages instead
-                // (right-to-left goes to the next one).
-                .simultaneousGesture(swipeGesture)
-            if showScore { scoreOverlay }
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                passageView
+                    // Swipe anywhere to go back: a clear left-to-right
+                    // drag, from any point on the screen (not just the
+                    // left edge), returns to the previous screen. In suite
+                    // mode the same drag moves between passages instead
+                    // (right-to-left goes to the next one).
+                    .simultaneousGesture(swipeGesture)
+                if showQuestions && !showScore {
+                    questionsPanel(screenHeight: geo.size.height)
+                        .transition(.move(edge: .bottom))
+                }
+                if showScore { scoreOverlay }
+            }
+            // A spring, like a sheet's own slide: the panel glides up
+            // instead of snapping, and settles without bouncing.
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showQuestions)
+            .coordinateSpace(name: "readerSpace")
         }
+        // The questions panel is a frame anchored at the bottom: it must
+        // reach the very bottom edge of the screen, not stop at the bottom
+        // safe area (home-indicator strip), or the passage shows through
+        // below it. Ignoring the bottom safe area extends the panel's
+        // frame down to the screen edge.
         .ignoresSafeArea(edges: .bottom)
         .navigationBarBackButtonHidden(true)
         // The library uses a large title; without .inline this screen would
@@ -486,41 +508,21 @@ struct ReaderView: View {
                 )
             }
         }
-        // The questions panel is a sheet, like the dictionary popup:
-        // it slides up with the system's own smooth animation and can be
-        // dragged between 45% and 95% of the screen height. Unlike a
-        // normal sheet it does NOT block the passage behind it — the
-        // reader can keep scrolling and tapping the passage while it is
-        // up, and it only closes from the X button or a drag down.
-        .sheet(isPresented: $showQuestions) {
-            questionsSheetContent
-                .presentationDetents([.fraction(0.45), .fraction(0.95)])
-                .presentationDragIndicator(.visible)
-                .presentationBackgroundInteraction(.enabled)
-                // The dictionary popup from a word inside the questions:
-                // it is presented by the questions sheet itself, so it
-                // appears on top of the panel. (The reader's own
-                // dictionary sheet below only fires while this panel is
-                // closed, so the two never compete for one lookup.)
-                .sheet(item: $lookupRequest) { request in
-                    DictionaryPopupView(word: request.word)
-                        .presentationDetents([.medium])
-                }
-        }
         // Long-press dictionary popup: a small sheet with the word's
-        // English definitions from the bundled dictionary. It only fires
-        // while the questions panel is closed (see above); a lookup from
-        // inside the panel is presented by the panel sheet instead.
-        .sheet(item: Binding(
-            get: { showQuestions ? nil : lookupRequest },
-            set: { lookupRequest = $0 }
-        )) { request in
+        // English definitions from the bundled dictionary. The questions
+        // panel is an overlay, not a sheet, so this is the only sheet
+        // on the screen and it works from both the passage and the
+        // questions.
+        .sheet(item: $lookupRequest) { request in
             DictionaryPopupView(word: request.word)
                 .presentationDetents([.medium])
         }
         .onAppear { onAppear() }
         .onDisappear { saveDraftIfNeeded() }
         .onReceive(ticker) { _ in tick() }
+        .onChange(of: showQuestions) { isOpen in
+            if isOpen { panelHeightFraction = 0.45; dragBaseFraction = 0.45 }
+        }
     }
 
     private var passageView: some View {
@@ -617,13 +619,20 @@ struct ReaderView: View {
     // MARK: - Questions panel (a sheet with two detents, 45% / 95%,
     // so the passage behind it stays scrollable and tappable)
 
-    /// The questions panel, now the content of a sheet (see body): the
-    /// sheet itself supplies the slide-up animation, the drag handle and
-    /// the two heights (45% / 95%), so this is just the header row and
-    /// the questions list. The header keeps the question-number circles,
-    /// the answered count and the close button; the list keeps the 40pt
-    /// bottom padding so the last row scrolls fully into view.
-    private var questionsSheetContent: some View {
+    // MARK: - Questions panel (bottom panel, not a modal sheet, so the
+    // passage above it stays scrollable, tappable and double-tappable)
+
+    private let maxPanelFraction: CGFloat = 0.95  // panel can be dragged up to 95% of the screen
+    private let minPanelFraction: CGFloat = 0.45  // opens at 45%; dragging below this closes it
+
+    /// The questions panel: a frame anchored at the bottom of the screen.
+    /// It is NOT a system sheet — a sheet only snaps between two fixed
+    /// heights, and dragging the questions inside it drags the whole
+    /// sheet taller. This panel adjusts freely to any height between
+    /// 45% and 95% by dragging its header only; scrolling the questions
+    /// never resizes it. There is no grabber bar at the top (it covered
+    /// the question numbers); the whole header row is the drag area.
+    private func questionsPanel(screenHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack {
@@ -642,6 +651,8 @@ struct ReaderView: View {
                 .padding(.horizontal).padding(.top, 6)
                 .padding(.bottom, 8)
             }
+            .contentShape(Rectangle())
+            .gesture(panelResizeGesture(screenHeight: screenHeight))
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -663,21 +674,50 @@ struct ReaderView: View {
                 .padding(.bottom, 40)
             }
         }
+        .frame(height: screenHeight * panelHeightFraction)
+        .background(Color(.systemBackground))
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
+        .shadow(radius: 12)
+    }
+
+    /// Only the panel header drag resizes the panel. The drag is measured
+    /// as a translation from where the finger started, in the stable
+    /// reader coordinate space, so the panel follows the finger without
+    /// jumping as it grows. It stays wherever the drag ends (free
+    /// positioning between 45% and 95% of the screen height); dragging
+    /// it below 45% and releasing closes the panel. Scrolling the
+    /// questions inside never resizes it.
+    private func panelResizeGesture(screenHeight: CGFloat) -> some Gesture {
+        DragGesture(coordinateSpace: .named("readerSpace"))
+            .onChanged { value in
+                // Dragging up (negative translation) grows the panel.
+                let delta = -value.translation.height / screenHeight
+                panelHeightFraction = min(maxPanelFraction, max(0, dragBaseFraction + delta))
+            }
+            .onEnded { _ in
+                if panelHeightFraction < minPanelFraction {
+                    showQuestions = false
+                } else {
+                    dragBaseFraction = panelHeightFraction
+                }
+            }
     }
 
     /// The question-number circles, shown inline in the panel header row
     /// (title | numbers | answered count | close). Horizontal scrolling
     /// lets the row hold all the numbers without taking a row of its own.
+    /// Before submitting they only show the state (blue = answered) and
+    /// cannot be tapped; after submitting they jump to the question in
+    /// the passage — without closing the panel, so the reader can keep
+    /// jumping between questions while reviewing.
     private var questionNumberBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(exam.questionOrder, id: \.self) { qid in
                     Button(exam.displayNumber(for: qid)) {
-                        // Jump back to the passage: closing the sheet lets the
-                        // passage's onChange(of: jumpQuestionId) scroll to it.
                         jumpQuestionId = qid
-                        showQuestions = false
                     }
+                    .disabled(!isReview)
                     .frame(width: 34, height: 34)
                     .background(isAnswered(qid) ? Color.blue : Color.secondary.opacity(0.15))
                     .foregroundColor(isAnswered(qid) ? .white : .primary)
