@@ -31,11 +31,13 @@ final class DataStore: ObservableObject {
 
     func exam(id: String) -> Exam? { byId[id] }
 
-    /// Search by title text plus category / frequency filters.
-    func filteredExams(query: String, category: String?, frequency: String?) -> [Exam] {
+    /// Search by title text plus category / frequency / question-type filters.
+    /// questionType is a raw type id from QuestionTypeLabel.allTypes, or "全部".
+    func filteredExams(query: String, category: String?, frequency: String?, questionType: String? = nil) -> [Exam] {
         exams.filter { exam in
             if let c = category, c != "全部", exam.category != c { return false }
             if let f = frequency, f != "全部", exam.frequency != f { return false }
+            if let t = questionType, t != "全部", !exam.questionTypes.contains(t) { return false }
             if !query.isEmpty {
                 let q = query.lowercased()
                 return exam.title.lowercased().contains(q) || exam.examId.lowercased().contains(q)
@@ -58,6 +60,16 @@ final class DataStore: ObservableObject {
 // MARK: - Type labels
 
 enum QuestionTypeLabel {
+    /// All 16 derived question types, in library filter order.
+    static let allTypes = [
+        "heading-matching", "matching-features", "matching-information",
+        "classification", "matching-sentence-endings",
+        "true-false-not-given", "yes-no-not-given",
+        "multiple-choice-single", "multiple-choice-choose-2-3",
+        "summary-completion", "note-completion", "sentence-completion",
+        "table-completion", "flow-chart", "diagram-labelling", "short-answer",
+    ]
+
     static func chinese(_ type: String) -> String {
         switch type {
         case "heading-matching": return "段落标题匹配"

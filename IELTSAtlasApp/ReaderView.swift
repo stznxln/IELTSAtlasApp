@@ -1,8 +1,9 @@
 // ReaderView.swift — the core reading screen.
 // In-hierarchy view (pushed on the navigation stack, never a modal):
-// fullscreen native passage + a floating questions card over it.
-// Swipe left on the passage opens the questions card; swipe right on the
-// card closes it. Bottom question-number navigation lives inside the card.
+// fullscreen native passage. Tapping the passage opens the questions as a
+// sheet; tapping a question number in the sheet jumps back to the passage.
+// Double-tap a word in the passage to toggle a yellow highlight mark
+// (persisted per exam); double-tap again to clear it.
 import SwiftUI
 import UIKit
 
@@ -78,7 +79,7 @@ struct ReaderView: View {
 
     @State private var answers: [String: [String]] = [:]
     @State private var showQuestions = false
-    @State private var cardOffset = CGSize.zero
+    @State private var wordHighlights: Set<String> = []  // "paraIndex:wordIndex", persisted per exam
     @State private var remainingSeconds = 3600
     @State private var isPaused = false
     @State private var showExpiryAlert = false
@@ -108,7 +109,6 @@ struct ReaderView: View {
     var body: some View {
         ZStack {
             passageView
-            if showQuestions && !showScore { questionsCard }
             if showScore { scoreOverlay }
         }
         .navigationBarBackButtonHidden(true)
@@ -121,6 +121,7 @@ struct ReaderView: View {
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 12) {
+                    Button("题目") { showQuestions = true }
                     if !isReview {
                         Button(timerText) { togglePause() }
                             .font(.system(.body, design: .monospaced))
@@ -131,6 +132,7 @@ struct ReaderView: View {
                 }
             }
         }
+        .sheet(isPresented: $showQuestions) { questionsSheet }
         .onAppear { onAppear() }
         .onReceive(ticker) { _ in tick() }
         .alert("时间到", isPresented: $showExpiryAlert) {
@@ -165,12 +167,8 @@ struct ReaderView: View {
                     Color.clear.frame(height: 120)
                 }
                 .padding()
+                .onTapGesture { withAnimation { showQuestions = true } }
             }
-            .gesture(DragGesture(minimumDistance: 40).onEnded { value in
-                if value.translation.width < -60 && abs(value.translation.height) < 80 {
-                    withAnimation { showQuestions = true }
-                }
-            })
             .onChange(of: jumpQuestionId) { _ in jumpToQuestion(proxy: proxy) }
         }
     }
@@ -179,15 +177,15 @@ struct ReaderView: View {
         let paraId = para.letter ?? "p\(index)"
         return Group {
             if para.role == "subhead" {
-                Text(para.text).font(.headline).padding(.top, 6)
+                wordFlowView(para.text, paraIndex: index).font(.headline).padding(.top, 6)
             } else if let letter = para.letter {
                 HStack(alignment: .top, spacing: 8) {
                     Text(letter).font(.headline).foregroundColor(.blue)
                         .frame(width: 22, alignment: .leading)
-                    Text(para.text).font(.body).lineSpacing(4)
+                    wordFlowView(para.text, paraIndex: index).font(.body)
                 }
             } else {
-                Text(para.text).font(.body).lineSpacing(4)
+                wordFlowView(para.text, paraIndex: index).font(.body)
             }
         }
         .id("para-\(paraId)")
@@ -196,60 +194,72 @@ struct ReaderView: View {
         .cornerRadius(8)
     }
 
-    // MARK: - Questions card
+    /// Passage text as individually double-tappable words: double-tap a word
+    /// to toggle a yellow highlight mark (a note); double-tap again to clear
+    /// it. Each word keeps its trailing space as a separate subview so the
+    /// FlowLayout wraps exactly like normal text. The high-priority
+    /// double-tap wins over the passage single-tap that opens the questions.
+    private func wordFlowView(_ text: String, paraIndex: Int) -> some View {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        return FlowLayout(spacing: 0) {
+            ForEach(Array(words.enumerated()), id: \.offset) { wordIndex, word in
+                Text(word)
+                    .background(wordHighlights.contains("\(paraIndex):\(wordIndex)") ? Color.yellow.opacity(0.5) : Color.clear)
+                    .highPriorityGesture(
+                        TapGesture(count: 2).onEnded {
+                            toggleWordHighlight(paraIndex: paraIndex, wordIndex: wordIndex)
+                        }
+                    )
+                Text(" ")
+            }
+        }
+    }
 
-    private var questionsCard: some View {
+    private var wordHighlightsKey: String { "wordHighlights.\(exam.examId)" }
+
+    private func loadWordHighlights() {
+        if let saved = UserDefaults.standard.array(forKey: wordHighlightsKey) as? [String] {
+            wordHighlights = Set(saved)
+        }
+    }
+
+    private func toggleWordHighlight(paraIndex: Int, wordIndex: Int) {
+        let id = "\(paraIndex):\(wordIndex)"
+        if wordHighlights.contains(id) { wordHighlights.remove(id) } else { wordHighlights.insert(id) }
+        UserDefaults.standard.set(Array(wordHighlights).sorted(), forKey: wordHighlightsKey)
+    }
+
+    // MARK: - Questions sheet (tap the passage, or the 题目 button, to open)
+
+    private var questionsSheet: some View {
         VStack(spacing: 0) {
-            Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 8)
             HStack {
                 Text("题目").font(.headline)
                 Spacer()
                 Text("\(answeredCount)/\(exam.questionCount) 已答")
                     .font(.caption).foregroundColor(.secondary)
-                Button { withAnimation { showQuestions = false } } label: {
+                Button { showQuestions = false } label: {
                     Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                 }
             }
-            .padding(.horizontal).padding(.top, 6)
+            .padding(.horizontal).padding(.top, 12)
             questionNumberBar
             Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        ForEach(exam.flattenedGroups) { group in
-                            GroupQuestionsView(group: group, exam: exam, answers: $answers,
-                                               isReview: isReview, reviewRecord: reviewRecord,
-                                               activeBlankKey: $activeBlankKey, focusedField: $focusedField)
-                                .id("group-\(group.id)")
-                        }
-                        Color.clear.frame(height: 40)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(exam.flattenedGroups) { group in
+                        GroupQuestionsView(group: group, exam: exam, answers: $answers,
+                                           isReview: isReview, reviewRecord: reviewRecord,
+                                           activeBlankKey: $activeBlankKey, focusedField: $focusedField)
+                            .id("group-\(group.id)")
                     }
-                    .padding()
+                    Color.clear.frame(height: 40)
                 }
-                .onChange(of: jumpQuestionId) { _ in
-                    if let qid = jumpQuestionId, let group = exam.group(for: qid) {
-                        withAnimation { proxy.scrollTo("group-\(group.id)", anchor: .top) }
-                    }
-                }
+                .padding()
             }
         }
-        .background(Color(.systemBackground))
-        .cornerRadius(16)
-        .shadow(radius: 12)
-        .padding(.horizontal, 8)
-        .padding(.top, 90)
-        .offset(cardOffset)
-        .gesture(
-            DragGesture()
-                .onChanged { cardOffset = CGSize(width: $0.translation.width, height: max(0, $0.translation.height)) }
-                .onEnded { value in
-                    if value.translation.width > 80 {
-                        withAnimation { showQuestions = false }
-                    }
-                    withAnimation { cardOffset = .zero }
-                }
-        )
-        .transition(.move(edge: .bottom))
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private var questionNumberBar: some View {
@@ -257,8 +267,10 @@ struct ReaderView: View {
             HStack(spacing: 8) {
                 ForEach(exam.questionOrder, id: \.self) { qid in
                     Button(exam.displayNumber(for: qid)) {
+                        // Jump back to the passage: closing the sheet lets the
+                        // passage's onChange(of: jumpQuestionId) scroll to it.
                         jumpQuestionId = qid
-                        if !showQuestions { withAnimation { showQuestions = true } }
+                        showQuestions = false
                     }
                     .frame(width: 34, height: 34)
                     .background(isAnswered(qid) ? Color.blue : Color.secondary.opacity(0.15))
@@ -295,6 +307,7 @@ struct ReaderView: View {
     }
 
     private func onAppear() {
+        loadWordHighlights()
         if let record = reviewRecord {
             answers = record.answers
         } else if let session = suiteSession, let saved = session.answersByExam[exam.examId] {

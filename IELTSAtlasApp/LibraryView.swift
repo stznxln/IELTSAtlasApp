@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var categoryFilter = "全部"
     @State private var frequencyFilter = "全部"
+    @State private var questionTypeFilter = "全部"
     @State private var selectedExam: Exam?
     @State private var reviewRecord: PracticeRecord?
 
@@ -63,19 +64,24 @@ struct LibraryView: View {
         VStack(spacing: 8) {
             chipRow(title: "分类", options: ["全部", "P1", "P2", "P3"], selection: $categoryFilter)
             chipRow(title: "频率", options: ["全部", "高频", "中频", "低频"], selection: $frequencyFilter)
+            chipRow(title: "题型", options: [(value: "全部", label: "全部")] + QuestionTypeLabel.allTypes.map { (value: $0, label: QuestionTypeLabel.short($0)) }, selection: $questionTypeFilter)
         }
         .padding(.vertical, 8)
     }
 
     private func chipRow(title: String, options: [String], selection: Binding<String>) -> some View {
+        chipRow(title: title, options: options.map { (value: $0, label: $0) }, selection: selection)
+    }
+
+    private func chipRow(title: String, options: [(value: String, label: String)], selection: Binding<String>) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Text(title).font(.caption).foregroundColor(.secondary)
-                ForEach(options, id: \.self) { option in
-                    Button(option) { selection.wrappedValue = option }
+                ForEach(options, id: \.value) { option in
+                    Button(option.label) { selection.wrappedValue = option.value }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .tint(selection.wrappedValue == option ? .blue : .gray)
+                        .tint(selection.wrappedValue == option.value ? .blue : .gray)
                 }
             }
             .padding(.horizontal)
@@ -83,7 +89,7 @@ struct LibraryView: View {
     }
 
     private var examList: some View {
-        let exams = dataStore.filteredExams(query: query, category: categoryFilter, frequency: frequencyFilter)
+        let exams = dataStore.filteredExams(query: query, category: categoryFilter, frequency: frequencyFilter, questionType: questionTypeFilter)
         return List(exams) { exam in
             Button { selectedExam = exam } label: {
                 VStack(alignment: .leading, spacing: 6) {
