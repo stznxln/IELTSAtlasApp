@@ -1,175 +1,133 @@
+// LibraryView.swift — native exam list: search + filter chips, done state,
+// best score, question-type tags. Tapping an exam opens the reader;
+// done exams also offer 精读 (review) from the record.
 import SwiftUI
 
-/// Native library tab: search + filter chips + exam list.
-///
-/// This replaces the site's desktop "题库浏览" page with a proper mobile
-/// list. Tapping a row opens the reading practice through AppState, which
-/// drives the site's own window.open flow so scoring still works.
 struct LibraryView: View {
-    @EnvironmentObject var appState: AppState
-    @StateObject private var store = LibraryStore()
+    @EnvironmentObject private var dataStore: DataStore
+    @EnvironmentObject private var recordStore: RecordStore
+
     @State private var query = ""
-    @State private var category = "全部"
-    @State private var frequency = "全部"
-
-    private let categories = ["全部", "P1", "P2", "P3"]
-    private let frequencies = ["全部", "高频", "中频", "低频"]
-
-    private var filtered: [Exam] {
-        store.exams.filter { exam in
-            let matchesCategory = category == "全部" || exam.category == category
-            let matchesFrequency = frequency == "全部" || exam.frequency == frequency
-            let trimmed = query.trimmingCharacters(in: .whitespaces)
-            let matchesQuery = trimmed.isEmpty ||
-                exam.title.localizedCaseInsensitiveContains(trimmed) ||
-                exam.examId.localizedCaseInsensitiveContains(trimmed)
-            return matchesCategory && matchesFrequency && matchesQuery
-        }
-    }
+    @State private var categoryFilter = "全部"
+    @State private var frequencyFilter = "全部"
+    @State private var selectedExam: Exam?
+    @State private var reviewRecord: PracticeRecord?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Search
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundColor(.secondary)
-                    TextField("搜索标题或编号，例如 Tea", text: $query)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    if !query.isEmpty {
-                        Button(action: { query = "" }) {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color(.systemGray6))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-
-                // Filter chips
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(categories, id: \.self) { item in
-                            chip(item, selected: category == item) {
-                                category = item
-                            }
-                        }
-                        Divider().frame(height: 20)
-                        ForEach(frequencies, id: \.self) { item in
-                            chip(item, selected: frequency == item) {
-                                frequency = item
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                }
-
-                // Result count
-                HStack {
-                    Text("\(filtered.count) 篇")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                searchBar
+                filterChips
+                if !dataStore.isLoaded {
                     Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 4)
-
-                // List
-                if let error = store.loadError, store.exams.isEmpty {
-                    ContentUnavailableView {
-                        Label("题库加载失败", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(error)
+                    if let error = dataStore.loadError {
+                        Text(error).foregroundColor(.red).padding()
+                    } else {
+                        ProgressView("正在加载题库…")
                     }
-                } else if filtered.isEmpty {
-                    ContentUnavailableView {
-                        Label("没有匹配的题目", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("换个关键词，或放宽筛选条件再试")
-                    }
+                    Spacer()
                 } else {
-                    List(filtered) { exam in
-                        Button(action: { appState.openExam(exam) }) {
-                            ExamRow(exam: exam)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .listStyle(.plain)
+                    examList
                 }
             }
             .navigationTitle("题库")
-            .overlay {
-                if appState.isOpeningExam {
-                    ZStack {
-                        Color.black.opacity(0.15).ignoresSafeArea()
-                        ProgressView("正在打开…")
-                            .padding()
-                            .background(.regularMaterial)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
+            .navigationDestination(item: $selectedExam) { exam in
+                ReaderView(exam: exam, context: .single(onSubmit: { results, answers, elapsed in
+                    saveRecord(exam: exam, results: results, answers: answers, elapsed: elapsed)
+                }))
+                .id(exam.examId)
+            }
+            .navigationDestination(item: $reviewRecord) { record in
+                if let exam = dataStore.exam(id: record.examId) {
+                    ReviewView(exam: exam, record: record)
+                } else {
+                    Text("找不到该篇目的题库数据。").padding()
                 }
             }
         }
     }
 
-    private func chip(
-        _ label: String,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.subheadline)
-                .fontWeight(selected ? .semibold : .regular)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(selected ? Color.blue : Color(.systemGray5))
-                .foregroundColor(selected ? .white : .primary)
-                .clipShape(Capsule())
+    private var searchBar: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+            TextField("搜索标题或编号", text: $query)
         }
-        .buttonStyle(.plain)
+        .padding(8)
+        .background(Color.secondary.opacity(0.1))
+        .cornerRadius(10)
+        .padding(.horizontal)
+        .padding(.top, 8)
     }
-}
 
-private struct ExamRow: View {
-    let exam: Exam
+    private var filterChips: some View {
+        VStack(spacing: 8) {
+            chipRow(title: "分类", options: ["全部", "P1", "P2", "P3"], selection: $categoryFilter)
+            chipRow(title: "频率", options: ["全部", "高频", "中频", "低频"], selection: $frequencyFilter)
+        }
+        .padding(.vertical, 8)
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(exam.title)
-                .font(.headline)
-                .lineLimit(2)
-            Text(exam.subtitle)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-            if !exam.questionTypes.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(exam.questionTypes.prefix(3), id: \.self) { type in
-                        Text(Exam.label(for: type))
-                            .font(.caption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.blue.opacity(0.12))
-                            .foregroundColor(.blue)
-                            .clipShape(Capsule())
+    private func chipRow(title: String, options: [String], selection: Binding<String>) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Text(title).font(.caption).foregroundColor(.secondary)
+                ForEach(options, id: \.self) { option in
+                    Button(option) { selection.wrappedValue = option }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(selection.wrappedValue == option ? .blue : .gray)
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    private var examList: some View {
+        let exams = dataStore.filteredExams(query: query, category: categoryFilter, frequency: frequencyFilter)
+        return List(exams) { exam in
+            Button { selectedExam = exam } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(exam.title).font(.body).fontWeight(.medium)
+                        Spacer()
+                        if recordStore.hasPractised(exam.examId) {
+                            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                        }
                     }
-                    if exam.questionTypes.count > 3 {
-                        Text("+\(exam.questionTypes.count - 3)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    Text("\(exam.category) · \(exam.frequency) · 难度 \(exam.difficultyScore.map { String(format: "%.1f", $0) } ?? "未知") · \(exam.questionCount) 题")
+                        .font(.caption).foregroundColor(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(exam.questionTypes, id: \.self) { type in
+                                Text(QuestionTypeLabel.short(type))
+                                    .font(.caption2)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color.blue.opacity(0.1)).cornerRadius(6)
+                            }
+                        }
+                    }
+                    if let best = recordStore.bestScore(for: exam.examId) {
+                        HStack(spacing: 8) {
+                            Text("最佳 \(best.scoreText)").font(.caption).foregroundColor(.green)
+                            Button("精读") { reviewRecord = best }
+                                .font(.caption).buttonStyle(.bordered).controlSize(.small)
+                        }
                     }
                 }
             }
+            .buttonStyle(.plain)
         }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        .listStyle(.plain)
+    }
+
+    private func saveRecord(exam: Exam, results: [QuestionResult], answers: [String: [String]], elapsed: Int) {
+        let correct = results.reduce(0) { $0 + $1.partialCorrect }
+        let total = results.reduce(0) { $0 + $1.weight }
+        let record = PracticeRecord(
+            id: UUID().uuidString, examId: exam.examId, examTitle: exam.title,
+            category: exam.category, date: Date(), mode: "single", suiteSessionId: nil,
+            correct: correct, total: total, elapsedSeconds: elapsed,
+            results: results, answers: answers)
+        recordStore.add(record)
     }
 }

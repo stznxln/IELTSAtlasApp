@@ -1,0 +1,799 @@
+// ReaderView.swift — the core reading screen.
+// In-hierarchy view (pushed on the navigation stack, never a modal):
+// fullscreen native passage + a floating questions card over it.
+// Swipe left on the passage opens the questions card; swipe right on the
+// card closes it. Bottom question-number navigation lives inside the card.
+import SwiftUI
+import UIKit
+
+// MARK: - Reader context
+
+final class SuiteSession: ObservableObject {
+    let id: String
+    var exams: [Exam]
+    @Published var currentIndex = 0
+    let anchor = Date()
+    @Published var pausedSeconds: TimeInterval = 0
+    private var pausedAt: Date?
+    var resultsByExam: [String: [QuestionResult]] = [:]
+    var answersByExam: [String: [String: [String]]] = [:]
+    var elapsedByExam: [String: Int] = [:]
+    var isPaused = false
+
+    init(exams: [Exam]) {
+        self.id = "suite_" + String(Int(Date().timeIntervalSince1970), radix: 36) + "_" + UUID().uuidString.prefix(6)
+        self.exams = exams
+    }
+    var remainingSeconds: Int {
+        max(0, 3600 - Int(Date().timeIntervalSince(anchor) - pausedSeconds))
+    }
+    var elapsedSeconds: Int { 3600 - remainingSeconds }
+    func togglePause() {
+        if isPaused {
+            if let at = pausedAt { pausedSeconds += Date().timeIntervalSince(at) }
+            pausedAt = nil; isPaused = false
+        } else { pausedAt = Date(); isPaused = true }
+    }
+}
+
+enum ReaderContext {
+    case single(onSubmit: ([QuestionResult], [String: [String]], Int) -> Void)
+    case suite(session: SuiteSession, onAdvance: () -> Void)
+    case review(record: PracticeRecord)
+}
+
+// MARK: - Wrapping flow layout for inline blanks
+
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0
+        for sub in subviews {
+            let s = sub.sizeThatFits(.init(width: width, height: nil))
+            if x > 0 && x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            x += s.width + spacing; rowH = max(rowH, s.height)
+        }
+        return CGSize(width: width, height: y + rowH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for sub in subviews {
+            let s = sub.sizeThatFits(.init(width: bounds.width, height: nil))
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
+            sub.place(at: CGPoint(x: x, y: y), proposal: .init(width: s.width, height: s.height))
+            x += s.width + spacing; rowH = max(rowH, s.height)
+        }
+    }
+}
+
+// MARK: - Reader
+
+struct ReaderView: View {
+    let exam: Exam
+    let context: ReaderContext
+
+    @EnvironmentObject private var recordStore: RecordStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var answers: [String: [String]] = [:]
+    @State private var showQuestions = false
+    @State private var cardOffset = CGSize.zero
+    @State private var remainingSeconds = 3600
+    @State private var isPaused = false
+    @State private var showExpiryAlert = false
+    @State private var showSubmitConfirm = false
+    @State private var showScore = false
+    @State private var scoreResults: [QuestionResult] = []
+    @State private var highlightParagraph: String?
+    @State private var jumpQuestionId: String?
+    @State private var activeBlankKey: String?
+    @FocusState private var focusedField: String?
+    @State private var timerExpiredHandled = false
+    /// Stored ticker: created once per view identity, so body re-evaluation
+    /// cannot spawn duplicate 1-second timers (an inline Timer.publish in
+    /// .onReceive would re-subscribe on every render).
+    @State private var ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var isReview: Bool { if case .review = context { return true }; return false }
+    private var reviewRecord: PracticeRecord? { if case .review(let r) = context { return r }; return nil }
+    private var suiteSession: SuiteSession? { if case .suite(let s, _) = context { return s }; return nil }
+
+    private var timerText: String {
+        let s = suiteSession?.remainingSeconds ?? remainingSeconds
+        return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+    private var timerIsLow: Bool { (suiteSession?.remainingSeconds ?? remainingSeconds) <= 300 }
+
+    var body: some View {
+        ZStack {
+            passageView
+            if showQuestions && !showScore { questionsCard }
+            if showScore { scoreOverlay }
+        }
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { dismiss() } label: { Label("返回", systemImage: "chevron.left") }
+            }
+            ToolbarItem(placement: .principal) {
+                Text(exam.title).font(.headline).lineLimit(1)
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                HStack(spacing: 12) {
+                    if !isReview {
+                        Button(timerText) { togglePause() }
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
+                        Button("提交") { showSubmitConfirm = true }
+                            .fontWeight(.semibold)
+                    }
+                }
+            }
+        }
+        .onAppear { onAppear() }
+        .onReceive(ticker) { _ in tick() }
+        .alert("时间到", isPresented: $showExpiryAlert) {
+            Button("提交") { submit() }
+            if suiteSession == nil { Button("继续作答", role: .cancel) {} }
+        } message: {
+            Text(suiteSession == nil ? "60 分钟已到。你可以现在提交，也可以继续作答。" : "60 分钟已到，本篇将自动提交。")
+        }
+        .alert("提交答案？", isPresented: $showSubmitConfirm) {
+            Button("提交", role: .destructive) { submit() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("提交后可以看到得分与解析。未作答的题目按错误计分。") }
+    }
+
+    private var passageView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let title = exam.passage.title {
+                        Text(title).font(.title2).fontWeight(.bold)
+                    }
+                    if let subtitle = exam.passage.subtitle {
+                        Text(subtitle).font(.subheadline).foregroundColor(.secondary)
+                    }
+                    if let intro = exam.passage.intro {
+                        Text(intro).font(.subheadline).foregroundColor(.secondary)
+                            .padding(10).background(Color.secondary.opacity(0.08)).cornerRadius(8)
+                    }
+                    ForEach(Array(exam.passage.paragraphs.enumerated()), id: \.offset) { index, para in
+                        paragraphView(para, index: index)
+                    }
+                    Color.clear.frame(height: 120)
+                }
+                .padding()
+            }
+            .gesture(DragGesture(minimumDistance: 40).onEnded { value in
+                if value.translation.width < -60 && abs(value.translation.height) < 80 {
+                    withAnimation { showQuestions = true }
+                }
+            })
+            .onChange(of: jumpQuestionId) { _ in jumpToQuestion(proxy: proxy) }
+        }
+    }
+
+    private func paragraphView(_ para: Paragraph, index: Int) -> some View {
+        let paraId = para.letter ?? "p\(index)"
+        Group {
+            if para.role == "subhead" {
+                Text(para.text).font(.headline).padding(.top, 6)
+            } else if let letter = para.letter {
+                HStack(alignment: .top, spacing: 8) {
+                    Text(letter).font(.headline).foregroundColor(.blue)
+                        .frame(width: 22, alignment: .leading)
+                    Text(para.text).font(.body).lineSpacing(4)
+                }
+            } else {
+                Text(para.text).font(.body).lineSpacing(4)
+            }
+        }
+        .id("para-\(paraId)")
+        .padding(8)
+        .background(highlightParagraph == paraId ? Color.yellow.opacity(0.35) : Color.clear)
+        .cornerRadius(8)
+    }
+
+    // MARK: - Questions card
+
+    private var questionsCard: some View {
+        VStack(spacing: 0) {
+            Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 40, height: 5).padding(.top, 8)
+            HStack {
+                Text("题目").font(.headline)
+                Spacer()
+                Text("\(answeredCount)/\(exam.questionCount) 已答")
+                    .font(.caption).foregroundColor(.secondary)
+                Button { withAnimation { showQuestions = false } } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                }
+            }
+            .padding(.horizontal).padding(.top, 6)
+            questionNumberBar
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(exam.flattenedGroups) { group in
+                            GroupQuestionsView(group: group, exam: exam, answers: $answers,
+                                               isReview: isReview, reviewRecord: reviewRecord,
+                                               activeBlankKey: $activeBlankKey, focusedField: $focusedField)
+                                .id("group-\(group.id)")
+                        }
+                        Color.clear.frame(height: 40)
+                    }
+                    .padding()
+                }
+                .onChange(of: jumpQuestionId) { _ in
+                    if let qid = jumpQuestionId, let group = exam.group(for: qid) {
+                        withAnimation { proxy.scrollTo("group-\(group.id)", anchor: .top) }
+                    }
+                }
+            }
+        }
+        .background(Color(.systemBackground))
+        .cornerRadius(16)
+        .shadow(radius: 12)
+        .padding(.horizontal, 8)
+        .padding(.top, 90)
+        .offset(cardOffset)
+        .gesture(
+            DragGesture()
+                .onChanged { cardOffset = CGSize(width: $0.translation.width, height: max(0, $0.translation.height)) }
+                .onEnded { value in
+                    if value.translation.width > 80 {
+                        withAnimation { showQuestions = false }
+                    }
+                    withAnimation { cardOffset = .zero }
+                }
+        )
+        .transition(.move(edge: .bottom))
+    }
+
+    private var questionNumberBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(exam.questionOrder, id: \.self) { qid in
+                    Button(exam.displayNumber(for: qid)) {
+                        jumpQuestionId = qid
+                        if !showQuestions { withAnimation { showQuestions = true } }
+                    }
+                    .frame(width: 34, height: 34)
+                    .background(isAnswered(qid) ? Color.blue : Color.secondary.opacity(0.15))
+                    .foregroundColor(isAnswered(qid) ? .white : .primary)
+                    .cornerRadius(17)
+                    .font(.caption).fontWeight(.medium)
+                }
+            }
+            .padding(.horizontal)
+        }
+        .padding(.vertical, 8)
+    }
+
+    private var scoreOverlay: some View {
+        ScoreView(exam: exam, results: scoreResults, answers: answers,
+                  onLocate: { result in
+                      showScore = false
+                      jumpQuestionId = result.questionId
+                      showQuestions = false
+                  },
+                  onDone: { dismiss() })
+            .background(Color(.systemBackground))
+    }
+
+    // MARK: - Logic
+
+    private var answeredCount: Int {
+        exam.questionOrder.filter { isAnswered($0) }.count
+    }
+
+    private func isAnswered(_ qid: String) -> Bool {
+        guard let values = answers[qid] else { return false }
+        return values.contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    private func onAppear() {
+        if let record = reviewRecord {
+            answers = record.answers
+        } else if let session = suiteSession, let saved = session.answersByExam[exam.examId] {
+            answers = saved
+        }
+    }
+
+    private func togglePause() {
+        if let session = suiteSession { session.togglePause(); isPaused = session.isPaused }
+        else { isPaused.toggle() }
+    }
+
+    private func tick() {
+        guard !isReview, !showScore else { return }
+        if let session = suiteSession {
+            if session.remainingSeconds <= 0 && !timerExpiredHandled {
+                timerExpiredHandled = true
+                submit()
+            }
+            return
+        }
+        if isPaused { return }
+        if remainingSeconds > 0 { remainingSeconds -= 1 }
+        if remainingSeconds == 0 && !timerExpiredHandled {
+            timerExpiredHandled = true
+            showExpiryAlert = true   // single mode: warn, do not force submit
+        }
+    }
+
+    private func submit() {
+        let results = Scorer.score(exam: exam, answers: answers)
+        let elapsed = suiteSession.map { $0.elapsedSeconds } ?? (3600 - remainingSeconds)
+        switch context {
+        case .single(let onSubmit):
+            scoreResults = results
+            showScore = true
+            onSubmit(results, answers, elapsed)
+        case .suite(let session, let onAdvance):
+            session.resultsByExam[exam.examId] = results
+            session.answersByExam[exam.examId] = answers
+            session.elapsedByExam[exam.examId] = elapsed
+            onAdvance()
+        case .review:
+            break
+        }
+    }
+
+    private func jumpToQuestion(proxy: ScrollViewProxy? = nil) {
+        guard let qid = jumpQuestionId else { return }
+        // Heading items carry their paragraph letter; other questions map
+        // proportionally across the passage (best available locator).
+        var paraId: String?
+        if let item = exam.flattenedGroups.flatMap({ $0.items }).first(where: { $0.questionId == qid }),
+           let letter = item.paragraph {
+            paraId = letter
+        } else if let idx = exam.questionOrder.firstIndex(of: qid) {
+            let n = exam.passage.paragraphs.count
+            if n > 0 {
+                let p = exam.passage.paragraphs[min(n - 1, idx * n / max(exam.questionOrder.count, 1))]
+                paraId = p.letter ?? "p\(min(n - 1, idx * n / max(exam.questionOrder.count, 1)))"
+            }
+        }
+        if let paraId = paraId {
+            highlightParagraph = paraId
+            if let proxy = proxy {
+                withAnimation { proxy.scrollTo("para-\(paraId)", anchor: .top) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                if highlightParagraph == paraId { highlightParagraph = nil }
+            }
+        }
+        jumpQuestionId = nil
+    }
+}
+
+// MARK: - One group of questions
+
+struct GroupQuestionsView: View {
+    let group: QuestionGroup
+    let exam: Exam
+    @Binding var answers: [String: [String]]
+    let isReview: Bool
+    let reviewRecord: PracticeRecord?
+    @Binding var activeBlankKey: String?
+    @FocusState.Binding var focusedField: String?
+
+    @State private var selectedAssignId: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let heading = group.heading {
+                Text(heading).font(.headline)
+            }
+            if !group.instruction.isEmpty {
+                Text(group.instruction).font(.subheadline).foregroundColor(.secondary)
+            }
+            if let limit = group.wordLimit {
+                Text(limit.hint).font(.caption).foregroundColor(.orange)
+                    .padding(6).background(Color.orange.opacity(0.12)).cornerRadius(6)
+            }
+            if group.type == "multiple-choice-choose-2-3" {
+                mc2View
+            } else {
+                switch group.type {
+                case "true-false-not-given", "yes-no-not-given": tfngView
+                case "multiple-choice-single": mcSingleView
+                case "heading-matching", "matching-features", "matching-information",
+                     "matching-sentence-endings", "classification": assignView
+                case "summary-completion", "note-completion", "sentence-completion",
+                     "table-completion", "flow-chart": completionView
+                case "diagram-labelling": diagramView
+                case "short-answer": shortAnswerView
+                default: Text("未支持的题型：\(group.type)").foregroundColor(.red)
+                }
+            }
+            if isReview {
+                reviewExplanations
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.06))
+        .cornerRadius(12)
+    }
+
+    // MARK: TFNG / YNNG — 3-way segmented choice
+
+    private var tfngView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(group.items) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(item.displayNumber). \(item.statement ?? "")").font(.body)
+                    Picker("", selection: binding(for: item.questionId)) {
+                        ForEach(choiceOptions, id: \.self) { option in
+                            Text(option).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(isReview)
+                    reviewAnswerLine(for: item)
+                }
+            }
+        }
+    }
+
+    private var choiceOptions: [String] {
+        group.choiceSet == "YNNG" ? ["YES", "NO", "NOT GIVEN"] : ["TRUE", "FALSE", "NOT GIVEN"]
+    }
+
+    // MARK: Multiple choice single
+
+    private var mcSingleView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(group.items) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(item.displayNumber). \(item.stem ?? "")").font(.body)
+                    ForEach(item.options ?? []) { option in
+                        Button { if !isReview { answers[item.questionId] = [option.id] } } label: {
+                            HStack(alignment: .top) {
+                                Image(systemName: answers[item.questionId]?.first == option.id ? "largecircle.fill.circle" : "circle")
+                                    .foregroundColor(.blue)
+                                Text(option.displayText).font(.body)
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isReview)
+                    }
+                    reviewAnswerLine(for: item)
+                }
+            }
+        }
+    }
+
+    // MARK: MC2 — shared checkbox set
+
+    private var mc2View: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let stem = group.stem { Text(stem).font(.body) }
+            if let howMany = group.howMany {
+                Text("请选择 \(howMany) 个选项（选多于 \(howMany) 个则本组计 0 分）")
+                    .font(.caption).foregroundColor(selectedCount > howMany ? .red : .secondary)
+            }
+            ForEach(group.options ?? []) { option in
+                Button { toggleMC2(option.id) } label: {
+                    HStack(alignment: .top) {
+                        Image(systemName: currentSelections.contains(option.id) ? "checkmark.square.fill" : "square")
+                            .foregroundColor(.blue)
+                        Text(option.displayText).font(.body)
+                        Spacer()
+                    }
+                }
+                .buttonStyle(.plain).disabled(isReview)
+            }
+            if group.isCompressedMC2(in: exam) {
+                Text("本题共 \(group.howMany ?? 0) 分，按选对的选项数给分。").font(.caption).foregroundColor(.secondary)
+            }
+            if isReview {
+                ForEach(group.items) { item in reviewAnswerLine(for: item) }
+            }
+        }
+    }
+
+    private var currentSelections: Set<String> {
+        Set(group.items.compactMap { answers[$0.questionId]?.first }.flatMap { Scorer.splitAnswerTokens($0) })
+    }
+    private var selectedCount: Int { currentSelections.count }
+
+    private func toggleMC2(_ id: String) {
+        var set = currentSelections
+        if set.contains(id) { set.remove(id) } else { set.insert(id) }
+        let sorted = set.sorted()
+        for item in group.items { answers[item.questionId] = [sorted.joined(separator: ", ")] }
+    }
+
+    // MARK: Assign picker (heading / matching / classification / endings)
+
+    private var assignView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if group.type == "heading-matching" {
+                Text("点一点段落，再从标题列表中选择（标题为小写罗马数字 i–x）。")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            ForEach(group.items) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        selectedAssignId = (selectedAssignId == item.questionId) ? nil : item.questionId
+                    } label: {
+                        HStack(alignment: .top) {
+                            Text("\(item.displayNumber).").fontWeight(.semibold)
+                            VStack(alignment: .leading, spacing: 2) {
+                                if group.type == "heading-matching" {
+                                    Text("Paragraph \(item.paragraph ?? "?")").font(.body)
+                                } else {
+                                    Text(item.stem ?? "").font(.body)
+                                }
+                                if let chosen = answers[item.questionId]?.first, !chosen.isEmpty,
+                                   let option = group.options?.first(where: { $0.id == chosen }) {
+                                    Text("已选：\(option.displayText)").font(.subheadline).foregroundColor(.blue)
+                                } else {
+                                    Text("点此选择").font(.subheadline).foregroundColor(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.down").foregroundColor(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain).disabled(isReview)
+                    if selectedAssignId == item.questionId {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(group.options ?? []) { option in
+                                Button { answers[item.questionId] = [option.id]; selectedAssignId = nil } label: {
+                                    Text(option.displayText).font(.body)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(8)
+                                        .background(Color.blue.opacity(0.08)).cornerRadius(8)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    reviewAnswerLine(for: item)
+                }
+            }
+        }
+    }
+
+    // MARK: Completion (text / table / flow-chart), incl. word bank
+
+    private var completionView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let options = group.options, !options.isEmpty {
+                Text("词库：点一点单词填入当前空格，也可直接输入。").font(.caption).foregroundColor(.secondary)
+                FlowLayout(spacing: 8) {
+                    ForEach(options) { option in
+                        Button(option.displayText) { fillActiveBlank(with: option.id) }
+                            .buttonStyle(.bordered).controlSize(.small).disabled(isReview)
+                    }
+                }
+            }
+            if let content = group.content {
+                contentView(content)
+            } else if group.items.first?.stem != nil {
+                // Phrase-bank summary: items carry stems, no content.
+                ForEach(group.items) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(item.displayNumber). \(item.stem ?? "")").font(.body)
+                        blankField(questionId: item.questionId, blankIndex: 0, displayNumber: item.displayNumber)
+                        reviewAnswerLine(for: item)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func contentView(_ content: GroupContent) -> some View {
+        switch content {
+        case .text(let blocks):
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(blocks) { block in blockView(block) }
+            }
+        case .table(let headers, let rows):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    ForEach(headers, id: \.self) { header in
+                        Text(header).font(.caption).fontWeight(.semibold)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }.padding(6).background(Color.secondary.opacity(0.12))
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .top) {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            cellSegmentsView(cell.segments)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(6)
+                    Divider()
+                }
+            }
+            .border(Color.secondary.opacity(0.3))
+        case .flowChart(let title, let steps):
+            VStack(alignment: .leading, spacing: 10) {
+                if let title = title { Text(title).font(.headline) }
+                ForEach(steps) { step in
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let heading = step.heading { Text(heading).font(.subheadline).fontWeight(.semibold) }
+                        ForEach(step.blocks) { block in blockView(block) }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.blue.opacity(0.06))
+                    .cornerRadius(10)
+                }
+            }
+        }
+    }
+
+    private func blockView(_ block: ContentBlock) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let heading = block.heading {
+                Text(heading).font(.subheadline).fontWeight(.semibold)
+            }
+            segmentsView(block.segments)
+            if block.segments.contains(where: { $0.isBlank }) {
+                ForEach(block.segments.compactMap { $0.questionId }, id: \.self) { qid in
+                    if let item = group.items.first(where: { $0.questionId == qid }) {
+                        reviewAnswerLine(for: item)
+                    }
+                }
+            }
+        }
+    }
+
+    private func segmentsView(_ segments: [ContentSegment]) -> some View {
+        FlowLayout(spacing: 6) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
+                switch segment {
+                case .text(let text): Text(text).font(.body)
+                case .blank(let qid, let display):
+                    blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
+                }
+            }
+        }
+    }
+
+    private func cellSegmentsView(_ segments: [ContentSegment]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { offset, segment in
+                switch segment {
+                case .text(let text): Text(text).font(.caption)
+                case .blank(let qid, let display):
+                    blankField(questionId: qid, blankIndex: segments[..<offset].filter { $0.questionId == qid }.count, displayNumber: display)
+                }
+            }
+        }
+    }
+
+    private func blankField(questionId: String, blankIndex: Int, displayNumber: String) -> some View {
+        let key = "\(questionId)#\(blankIndex)"
+        let placeholder = group.wordLimit.map { "≤\($0.maxWords)词\($0.allowsNumber ? "或数字" : "")" } ?? "填空"
+        return TextField("Q\(displayNumber) · \(placeholder)", text: blankBinding(questionId: questionId, index: blankIndex))
+            .textFieldStyle(.roundedBorder)
+            .frame(minWidth: 110)
+            .focused($focusedField, equals: key)
+            .disabled(isReview)
+            .onTapGesture { activeBlankKey = key }
+            .onChange(of: focusedField) { newValue in if newValue == key { activeBlankKey = key } }
+    }
+
+    private func blankBinding(questionId: String, index: Int) -> Binding<String> {
+        Binding(
+            get: {
+                let values = answers[questionId] ?? []
+                return index < values.count ? values[index] : ""
+            },
+            set: { newValue in
+                var values = answers[questionId] ?? []
+                while values.count <= index { values.append("") }
+                values[index] = newValue
+                answers[questionId] = values
+            })
+    }
+
+    private func fillActiveBlank(with value: String) {
+        guard let key = activeBlankKey else { return }
+        let parts = key.split(separator: "#")
+        guard parts.count == 2, let index = Int(parts[1]) else { return }
+        let qid = String(parts[0])
+        var values = answers[qid] ?? []
+        while values.count <= index { values.append("") }
+        values[index] = value
+        answers[qid] = values
+    }
+
+    // MARK: Diagram labelling
+
+    private var diagramView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let image = group.image {
+                if let uiImage = UIImage(named: image.file) {
+                    Image(uiImage: uiImage).resizable().scaledToFit().cornerRadius(8)
+                    if !image.alt.isEmpty { Text(image.alt).font(.caption).foregroundColor(.secondary) }
+                } else {
+                    Text("图片未找到：\(image.file)").foregroundColor(.red).font(.caption)
+                }
+            }
+            ForEach(group.items) { item in
+                HStack {
+                    Text("\(item.displayNumber).（图上 \(item.label ?? item.displayNumber)）").font(.body)
+                    blankField(questionId: item.questionId, blankIndex: 0, displayNumber: item.displayNumber)
+                }
+                reviewAnswerLine(for: item)
+            }
+        }
+    }
+
+    // MARK: Short answer
+
+    private var shortAnswerView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(group.items) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(item.displayNumber). \(item.stem ?? "")").font(.body)
+                    blankField(questionId: item.questionId, blankIndex: 0, displayNumber: item.displayNumber)
+                    reviewAnswerLine(for: item)
+                }
+            }
+        }
+    }
+
+    // MARK: Review helpers
+
+    private func binding(for questionId: String) -> Binding<String> {
+        Binding(
+            get: { answers[questionId]?.first ?? "" },
+            set: { answers[questionId] = [$0] })
+    }
+
+    @ViewBuilder
+    private func reviewAnswerLine(for item: QuestionItem) -> some View {
+        if isReview, let record = reviewRecord,
+           let result = record.results.first(where: { $0.questionId == item.questionId }) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: result.isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundColor(result.isCorrect ? .green : .red)
+                    Text("你的答案：\(result.userAnswer.isEmpty ? "（未作答）" : result.userAnswer)")
+                    Text("正确答案：\(result.correctAnswer)").foregroundColor(.secondary)
+                }
+                .font(.caption)
+                if let explanation = exam.explanation(for: item.questionId) {
+                    Text(explanation).font(.caption).foregroundColor(.secondary)
+                        .padding(6).background(Color.secondary.opacity(0.07)).cornerRadius(6)
+                }
+            }
+        }
+    }
+
+    private var reviewExplanations: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(exam.explanations.sections.filter { section in
+                section.items.contains { group.items.map { $0.questionId }.contains($0.questionId) }
+            }) { section in
+                if let text = section.text {
+                    Text(section.sectionTitle).font(.subheadline).fontWeight(.semibold)
+                    Text(text).font(.caption).foregroundColor(.secondary)
+                }
+            }
+            if !exam.explanations.passageNotes.isEmpty {
+                DisclosureGroup("段落中文讲解") {
+                    ForEach(exam.explanations.passageNotes) { note in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(note.label).font(.caption).fontWeight(.semibold)
+                            Text(note.text).font(.caption).foregroundColor(.secondary)
+                        }.padding(.vertical, 2)
+                    }
+                }
+                .font(.subheadline)
+            }
+        }
+    }
+}

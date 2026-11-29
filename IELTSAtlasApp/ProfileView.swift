@@ -1,131 +1,84 @@
+// ProfileView.swift — About + records export / import / clear.
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Tab 3 — profile. Native list; the learning tools and data management
-/// open the site's own pages in a sheet (labelled honestly as web pages).
 struct ProfileView: View {
-    private enum Sheet: String, Identifiable {
-        case vocab
-        case memorize
-        case achievements
-        case settings
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .vocab: return "词汇练习"
-            case .memorize: return "阅读背题"
-            case .achievements: return "成就"
-            case .settings: return "备份与导出"
-            }
-        }
-
-        var navigateJS: String {
-            switch self {
-            case .vocab: return SiteNav.vocab
-            case .memorize: return SiteNav.memorize
-            case .achievements: return SiteNav.achievements
-            case .settings: return SiteNav.settings
-            }
-        }
-    }
-
-    @State private var sheet: Sheet?
+    @EnvironmentObject private var recordStore: RecordStore
+    @State private var showExporter = false
+    @State private var showImporter = false
+    @State private var showClearConfirm = false
+    @State private var exportDocument: RecordsDocument?
+    @State private var statusMessage: String?
 
     var body: some View {
         NavigationStack {
             List {
-                Section("学习") {
-                    Button(action: { sheet = .vocab }) {
-                        ProfileRow(
-                            icon: "brain.head.profile",
-                            title: "词汇练习",
-                            subtitle: "SM-2 记忆算法，随时继续"
-                        )
-                    }
-                    Button(action: { sheet = .memorize }) {
-                        ProfileRow(
-                            icon: "book.pages",
-                            title: "阅读背题",
-                            subtitle: "查看答案、解析与定位高亮"
-                        )
-                    }
-                    Button(action: { sheet = .achievements }) {
-                        ProfileRow(
-                            icon: "trophy",
-                            title: "成就",
-                            subtitle: "已解锁的徽章和荣誉"
-                        )
-                    }
-                }
-
-                Section("数据") {
-                    Button(action: { sheet = .settings }) {
-                        ProfileRow(
-                            icon: "externaldrive",
-                            title: "备份与导出",
-                            subtitle: "在设置页中备份、导出或导入数据"
-                        )
-                    }
-                }
-
                 Section("关于") {
-                    HStack {
-                        Text("版本")
-                        Spacer()
-                        Text("0.6.3（IELTS Atlas v0.6.3.2）")
-                            .foregroundColor(.secondary)
+                    LabeledContent("应用", value: "IELTS Atlas（原生版）")
+                    LabeledContent("数据版本", value: "0.6.3")
+                    LabeledContent("数据来源", value: "sallowayma-git/IELTS-practice v0.6.3.2")
+                    LabeledContent("许可证", value: "GPL-3.0")
+                    Text("本题库仅供个人学习使用，请勿公开传播。")
+                        .font(.caption).foregroundColor(.secondary)
+                    Text("本应用为 100% 原生 SwiftUI 实现，运行时不联网、不加载任何网页内容。")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                Section("练习记录") {
+                    Text("共 \(recordStore.records.count) 条记录")
+                    Button("导出记录（JSON）") {
+                        if let data = recordStore.exportData() {
+                            exportDocument = RecordsDocument(data: data)
+                            showExporter = true
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("题库与练习来自 sallowayma-git/IELTS-practice（GPL-3.0）。")
-                        Text("仅限个人自学使用，请勿公开分发或出售。")
-                            .foregroundColor(.secondary)
+                    Button("导入记录（JSON，按记录 id 合并，不重复）") { showImporter = true }
+                    Button("清空全部记录", role: .destructive) { showClearConfirm = true }
+                    if let message = statusMessage {
+                        Text(message).font(.caption).foregroundColor(.secondary)
                     }
-                    .font(.subheadline)
+                }
+                Section("说明") {
+                    Text("不含听力（上游听力为空壳），不含 PDF 功能。计时：单篇 60 分钟倒计时，到时可继续作答；套题三篇共享 60 分钟，到时自动提交当前篇。")
+                        .font(.caption).foregroundColor(.secondary)
                 }
             }
             .navigationTitle("我的")
-            .sheet(item: $sheet) { item in
-                NavigationStack {
-                    SiteWebView(navigateJS: item.navigateJS)
-                        .navigationTitle(item.title)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("完成") { sheet = nil }
-                            }
-                        }
+            .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json,
+                          defaultFilename: "IELTSAtlasRecords") { result in
+                if case .failure(let error) = result { statusMessage = "导出失败：\(error.localizedDescription)" }
+                else { statusMessage = "已导出。" }
+            }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url):
+                    guard url.startAccessingSecurityScopedResource() else { return }
+                    defer { url.stopAccessingSecurityScopedResource() }
+                    if let data = try? Data(contentsOf: url) {
+                        let added = recordStore.importRecords(from: data)
+                        statusMessage = "已导入 \(added) 条新记录。"
+                    } else { statusMessage = "读取文件失败。" }
+                case .failure(let error):
+                    statusMessage = "导入失败：\(error.localizedDescription)"
                 }
+            }
+            .alert("清空全部记录？", isPresented: $showClearConfirm) {
+                Button("清空", role: .destructive) { recordStore.clearAll(); statusMessage = "已清空。" }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("此操作不可恢复。")
             }
         }
     }
 }
 
-private struct ProfileRow: View {
-    let icon: String
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 18))
-                .foregroundColor(.blue)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body)
-                    .foregroundColor(.primary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(.secondary)
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
+struct RecordsDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
