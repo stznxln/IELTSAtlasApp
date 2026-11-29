@@ -1,10 +1,9 @@
 # IELTS Atlas App (iOS)
 
-A SwiftUI + WKWebView shell that turns the **IELTS Atlas** web app into a
-mobile app. The full practice experience — question bank, reading/listening
-practice, history and statistics — is the upstream web app running locally
-inside the app; this repo only adds a native iOS wrapper and a mobile
-reading mode.
+A native iOS app for the **IELTS Atlas** practice system. The question
+bank is a real native SwiftUI list; the practice engine itself is the
+upstream web app running locally inside the app (WKWebView), because the
+question data, answer checking and explanations all live there.
 
 - **Upstream project:** [sallowayma-git/IELTS-practice](https://github.com/sallowayma-git/IELTS-practice) (IELTS Atlas), **v0.6.3.2**, GPL-3.0. See [NOTICE.md](NOTICE.md).
 - **Upstream usage declaration, in our own words:** the upstream author
@@ -15,12 +14,44 @@ reading mode.
   (checked 2026-11-29 against the SHA256SUMS file published with the
   v0.6.3.2 release).
 
+## v2 — native UI, crash fixes (2026-11-29)
+
+v1 wrapped the site's desktop UI in a full-screen web view and crashed
+when opening a reading (and its PDF button): the site opens practice
+pages with `window.open`, and v1 presented a modal from inside the
+`WKUIDelegate` callback while returning nil for the site's second
+(reserve-then-open) `window.open` call. v2 removes the modal entirely:
+
+- **Native tabs:** 题库 / 记录 / 我的. The library is a native list
+  (search + P1/P2/P3 and frequency chips + question-type tags) built
+  from the bundled manifest (239 exams). Records, settings, vocabulary,
+  review and achievements are the site's own pages shown in a web view
+  that navigates straight to the right section.
+- **In-hierarchy reader:** tapping an exam opens the practice page in
+  an overlay inside the normal view hierarchy — no modal presentation.
+  The popup web view is reused across the site's two-step `window.open`,
+  state changes are dispatched off the delegate callback, and the engine
+  web view stays mounted (invisible, 1×1 pt) on every tab so
+  `window.open` from it keeps working and scores can post back.
+- **Native reader top bar:** 返回 / title / countdown / 笔记 / 设置 /
+  提交 — it replaces the page's own header. In memorize （精读） and
+  review mode the primary button becomes 退出, matching what the page
+  itself does there.
+- **Review / memorize mode:** renders in the same reader (fullscreen
+  passage + floating questions window). Results tables, explanations
+  and answer-key cards are capped to the viewport width so nothing
+  overflows horizontally.
+- **PDF:** the release ZIP contains no PDF files, although exam entries
+  claim `hasPdf`. Tapping a PDF now shows a native alert ("这篇的 PDF
+  文件没有包含在这次打包里") instead of opening a dead window. If a
+  PDF file ever is bundled, it renders inline in the reader.
+
 ## How the mobile reading mode works
 
-The desktop reading page is a split screen (passage left, questions right).
-On a phone that does not work, so the shell injects a small overlay
-(`IELTSAtlasApp/Resources/mobile-adapter.js` + `mobile-adapter.css`) into
-the pages at runtime:
+The desktop reading page is a split screen (passage left, questions
+right). On a phone that does not work, so the shell injects a small
+overlay (`IELTSAtlasApp/Resources/mobile-adapter.js` +
+`mobile-adapter.css`) into the pages at runtime:
 
 - **Fullscreen passage:** the article fills the whole screen and scrolls
   vertically like a normal phone article (17px type, 1.75 line height).
@@ -36,18 +67,22 @@ the pages at runtime:
   After you submit, the results automatically pop the questions window
   open so you can see your score.
 - The bottom Part 1/2/3 question-number bar stays as a compact footer.
-- The home (library / stats) pages get a light single-column layout with
-  44pt tap targets.
 
 ## Project layout
 
 ```
 IELTSAtlasApp.xcodeproj/          Xcode project (iOS 17.0+, iPhone, no asset catalog)
 IELTSAtlasApp/
-  IELTSAtlasApp.swift             @main App entry
-  ContentView.swift               Hosts the main web view + practice popup cover
+  IELTSAtlasApp.swift             @main App entry (owns AppState)
+  AppState.swift                  Reader state + openExam (window.open on engine)
+  ContentView.swift               Native TabView + hidden engine + reader overlay
   AtlasWebView.swift              WKWebView wrapper, popup handling, JS dialogs,
-                                  adapter injection, shared process pool
+                                  adapter injection, shared process pool, PDF gate
+  LibraryStore.swift              Parses the bundled reading-exams manifest
+  LibraryView.swift               Native library tab (search / filters / list)
+  SiteView.swift                  Web view + JS snippets that open site sections
+  RecordsView.swift               Records tab (site's practice-records view)
+  ProfileView.swift               Profile tab (tools, backup, about)
   Resources/
     mobile-adapter.js             Reading-mode overlay (floating questions, swipe)
     mobile-adapter.css            Reading-mode layout + home-page tweaks
@@ -70,10 +105,10 @@ simulator runtime on the runner):
 3. Download the `unsigned-ipa` artifact, unzip it, and **sign the .ipa
    yourself** (AltStore / SideStore / TrollStore / personal developer
    certificate) before installing — the unsigned IPA will not install as-is.
-4. v1 has **no app icon** (the project deliberately ships without an asset
+4. v2 has **no app icon** (the project deliberately ships without an asset
    catalog, because including one previously broke the cloud build).
 
-## Known limits (v1, please verify on a real phone)
+## Known limits (v2, please verify on a real phone)
 
 - **Score saving after a reading test is not yet proven on-device.** The
   site opens the reading page with `window.open` and reports the score back
@@ -81,6 +116,11 @@ simulator runtime on the runner):
   `WKProcessPool` and hosts the popup in a second WKWebView so this should
   work, but it **must be verified on a real phone** — do a short practice
   run and check the score lands in the history/stats.
+- **The crash fix is also unverified on-device.** The v1 crash (opening a
+  reading or a PDF quits the app) is addressed by removing the modal
+  presentation and reusing the popup window, but only a phone test can
+  confirm it — open a reading, open a PDF (expect the alert), and open
+  精读 from the profile tab.
 - **Listening practice needs your own local extension files.** Those files
   are not part of the public upstream release, so they are not included in
   this build.
