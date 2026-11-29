@@ -101,6 +101,7 @@ jobs:
           echo "Found .app: $APP_PATH"
           test -n "$APP_PATH"
           test -f "$APP_PATH/Exams.json"
+          test -f "$APP_PATH/Dictionary.json"
           # Media PNGs are copied flat into the .app root (Media is a plain
           # PBXGroup, not a folder reference), so count them at top level.
           test "$(find "$APP_PATH" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')" = "4"
