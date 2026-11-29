@@ -1,11 +1,11 @@
 # Unsigned iOS IPA build on cloud macOS (GitHub Actions)
 # ---------------------------------------------------------------------------
-# IELTS Atlas app: a SwiftUI + WKWebView shell around the upstream
-# IELTS Atlas static web app (sallowayma-git/IELTS-practice, v0.6.3.2).
-# The web content is NOT committed to this repo: the workflow downloads the
-# official release ZIP, verifies its SHA-256, unzips it into
-# IELTSAtlasApp/Web, and the "Bundle IELTS Web" build phase copies that
-# folder into the .app bundle.
+# IELTS Atlas v3: a 100% native SwiftUI app (no embedded browser, no
+# scripting engine). The exam data is NOT hand-edited: the workflow downloads
+# the official upstream release ZIP, verifies its SHA-256, and runs the
+# converter (tools/convert_exams.py) to regenerate IELTSAtlasApp/Exams.json
+# and IELTSAtlasApp/Media from it. The committed Exams.json/Media in the
+# repo are a reference copy; CI regenerates them.
 #
 # How to use:
 #   1. Push this repo to GitHub (public repos build free on macOS runners).
@@ -21,7 +21,7 @@
 #   simulator runtime on the macos-15 runner, which breaks the build
 #   (actool error). The workflow falls back to the first Xcode found if
 #   16.4 is not installed on the runner.
-# - The project intentionally has no Assets.xcassets / app icon in v1:
+# - The project intentionally has no Assets.xcassets / app icon:
 #   including an asset catalog previously broke cloud builds via actool.
 # ---------------------------------------------------------------------------
 
@@ -55,23 +55,24 @@ jobs:
             sudo xcode-select -s $(ls -d /Applications/Xcode*.app | head -n 1)/Contents/Developer
           xcodebuild -version
 
-      - name: Download IELTS web (official release v0.6.3.2)
+      - name: Download IELTS data and regenerate Exams.json (official release v0.6.3.2)
         run: |
           set -e
           cd "$GITHUB_WORKSPACE"
           curl -L -o /tmp/ielts-practice.zip \
             "https://github.com/sallowayma-git/IELTS-practice/releases/download/v${IELTS_VERSION}/ielts-practice-${IELTS_VERSION}.zip"
           echo "${IELTS_ZIP_SHA256}  /tmp/ielts-practice.zip" | shasum -a 256 -c -
-          rm -rf IELTSAtlasApp/Web
-          mkdir -p IELTSAtlasApp/Web
-          unzip -q /tmp/ielts-practice.zip -d IELTSAtlasApp/Web-tmp
-          # The ZIP extracts to its top-level files directly (index.html at
-          # the archive root), so move the contents into IELTSAtlasApp/Web.
-          mv IELTSAtlasApp/Web-tmp/* IELTSAtlasApp/Web/
-          rmdir IELTSAtlasApp/Web-tmp
+          rm -rf /tmp/ielts-zip
+          mkdir -p /tmp/ielts-zip
+          unzip -q /tmp/ielts-practice.zip -d /tmp/ielts-zip
           rm -f /tmp/ielts-practice.zip
-          test -f IELTSAtlasApp/Web/index.html
-          echo "Web files: $(find IELTSAtlasApp/Web -type f | wc -l)"
+          rm -rf IELTSAtlasApp/Exams.json IELTSAtlasApp/Media
+          python3 tools/convert_exams.py --zip-dir /tmp/ielts-zip \
+            --out IELTSAtlasApp/Exams.json --media-dir IELTSAtlasApp/Media
+          test -f IELTSAtlasApp/Exams.json
+          test "$(find IELTSAtlasApp/Media -name '*.png' | wc -l | tr -d ' ')" = "4"
+          echo "Exams.json: $(wc -c < IELTSAtlasApp/Exams.json) bytes"
+          echo "Media PNGs: $(ls IELTSAtlasApp/Media)"
 
       - name: Build .app (unsigned)
         run: |
@@ -91,7 +92,10 @@ jobs:
             -path "*Build/Products/$CONFIGURATION-iphoneos/*" | head -n 1)
           echo "Found .app: $APP_PATH"
           test -n "$APP_PATH"
-          test -f "$APP_PATH/Web/index.html"
+          test -f "$APP_PATH/Exams.json"
+          # Media PNGs are copied flat into the .app root (Media is a plain
+          # PBXGroup, not a folder reference), so count them at top level.
+          test "$(find "$APP_PATH" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')" = "4"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           IPA_NAME="IELTSAtlasApp.ipa"
