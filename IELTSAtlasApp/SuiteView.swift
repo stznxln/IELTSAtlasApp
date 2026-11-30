@@ -9,16 +9,6 @@ struct SuiteView: View {
     @EnvironmentObject private var recordStore: RecordStore
 
     @State private var session: SuiteSession?
-    /// Which passage the navigation destination is showing. The session
-    /// is an ObservableObject held in @State, so the suite screen does
-    /// NOT re-render when the session's own currentIndex changes — that
-    /// is why tapping 下一篇 or swiping did nothing. This @State mirrors
-    /// it and drives the destination instead; goToPassage updates both.
-    @State private var displayedIndex = 0
-    /// Which way the passage is switching (1 = to the next passage,
-    /// -1 = to the previous one): the destination slides in from that
-    /// side, like turning a page on the home screen, instead of snapping.
-    @State private var switchDirection = 1
     @State private var showPicker = false
     @State private var picked: [String: Exam] = [:]  // category -> exam
     @State private var combinedResults: [(exam: Exam, results: [QuestionResult])] = []
@@ -48,23 +38,18 @@ struct SuiteView: View {
                 get: { session != nil && !showCombinedScore },
                 set: { if !$0 { session = nil } }
             )) {
-                if let session = session, displayedIndex < session.exams.count {
-                    ReaderView(exam: session.exams[displayedIndex],
-                               context: .suite(session: session, onAdvance: advance, onSwitch: goToPassage))
-                        .id(session.exams[displayedIndex].examId)
-                        // Slide like a home-screen page: the new passage
-                        // comes in from the side it is moving toward, and
-                        // the old one leaves the other way.
-                        .transition(.asymmetric(
-                            insertion: .move(edge: switchDirection > 0 ? .trailing : .leading),
-                            removal: .move(edge: switchDirection > 0 ? .leading : .trailing)
-                        ))
+                // One destination for the whole suite: a paging TabView
+                // of the three passages (see SuiteReaderView). Swiping
+                // turns the page; the TabView is bound to the session's
+                // current index, so the toolbar buttons and the submit
+                // advance move it the same way.
+                if let session = session {
+                    SuiteReaderView(session: session, onAdvance: advance, onSwitch: goToPassage)
                 }
             }
             .sheet(isPresented: $showPicker) {
                 SuitePickerView(picked: $picked, onConfirm: { exams in
                     session = SuiteSession(exams: exams)
-                    displayedIndex = 0
                     showPicker = false
                 })
             }
@@ -87,23 +72,23 @@ struct SuiteView: View {
         let exams = dataStore.randomSuitePick(practisedIds: recordStore.practisedExamIds)
         guard exams.count == 3 else { return }
         session = SuiteSession(exams: exams)
-        displayedIndex = 0
         combinedResults = []
     }
 
-    /// Switch to another passage of the suite. Updates the session's
-    /// current index and this screen's displayed index together — the
-    /// displayed index is @State, so changing it re-renders this screen
-    /// and rebuilds the navigation destination for the new passage.
+    /// Switch to another passage of the suite. Only the session's
+    /// current index changes — the suite reader's paging TabView is
+    /// bound to it, so it animates to the new passage on its own.
+    /// (Earlier versions also mirrored the index in this screen's own
+    /// @State, because the session is an ObservableObject held in
+    /// @State and this screen did not re-render when its @Published
+    /// index changed; the TabView observes the session directly, so
+    /// that mirror is no longer needed.)
     private func goToPassage(_ index: Int) {
         guard let session = session,
               index >= 0, index < session.exams.count,
               index != session.currentIndex else { return }
-        // Animate the swap so the passages slide instead of snapping.
         withAnimation(.easeInOut(duration: 0.3)) {
-            switchDirection = index > session.currentIndex ? 1 : -1
             session.currentIndex = index
-            displayedIndex = index
         }
     }
 
@@ -124,9 +109,7 @@ struct SuiteView: View {
         if let next = next {
             // Forward to the next unsubmitted passage, sliding like a page.
             withAnimation(.easeInOut(duration: 0.3)) {
-                switchDirection = 1
                 session.currentIndex = next
-                displayedIndex = next
             }
         } else {
             // All three done: build the combined record (plain sums, no weighting).
@@ -168,7 +151,6 @@ struct SuiteView: View {
         combinedResults = []
         showCombinedScore = false
         session = SuiteSession(draft: draft, exams: exams)
-        displayedIndex = draft.currentIndex
     }
 
     /// Per-exam results for a finished suite record, rebuilt from the
@@ -236,6 +218,96 @@ extension DateFormatter {
         f.dateFormat = "yyyy-MM-dd"
         return f
     }()
+}
+
+// MARK: - Suite reader (paging TabView)
+
+/// The suite reader: a paging TabView of the three passages. Swiping
+/// left/right turns the page with the system's own paging — the pages
+/// follow the finger, the motion is smooth, and the system navigation
+/// bar stays put. This replaces the hand-rolled drag + navigation
+/// destination swap (v18–v26), which fought the passage ScrollView
+/// for the gesture, rebuilt the whole reader on every switch, and
+/// stayed janky through three iterations. The TabView's selection is
+/// bound to the session's current index, so the toolbar prev/next
+/// buttons and the submit advance move it the same way a swipe does.
+/// The session is observed here (@ObservedObject), so changing its
+/// @Published current index re-renders this view and pages the TabView.
+struct SuiteReaderView: View {
+    @ObservedObject var session: SuiteSession
+    let onAdvance: () -> Void
+    let onSwitch: (Int) -> Void
+
+    var body: some View {
+        TabView(selection: Binding(
+            get: { session.currentIndex },
+            set: { session.currentIndex = $0 }
+        )) {
+            ForEach(0..<session.exams.count, id: \.self) { index in
+                ReaderView(exam: session.exams[index],
+                           context: .suite(session: session, onAdvance: onAdvance, onSwitch: onSwitch))
+                    .tag(index)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        // Guard the system's own pop gestures: on the first passage
+        // they stay on, so a left-to-right swipe pops back to the
+        // library; on later passages they are off, so the same drag
+        // pages to the previous passage instead of popping.
+        .background(PopGestureGuard(enabled: session.currentIndex == 0))
+    }
+}
+
+/// A zero-size probe that reaches the hosting UINavigationController so
+/// the suite reader can switch the system's own pop gestures on and off.
+/// There is no SwiftUI API for them; the only way to touch them is
+/// this UIKit bridge. On iOS 26+ the controller has TWO pop recognizers:
+/// the old edge-only `interactivePopGestureRecognizer` and the new
+/// `interactiveContentPopGestureRecognizer` (swipe back from anywhere
+/// in the content, finger-following, cancelable). Both are enabled here
+/// or both disabled together. Every access to the content recognizer
+/// is guarded with `if #available(iOS 26, *)` — it does not exist below
+/// iOS 26, and touching it there would crash.
+private struct PopGestureGuard: UIViewControllerRepresentable {
+    var enabled: Bool
+
+    func makeUIViewController(context: Context) -> GuardViewController {
+        GuardViewController()
+    }
+
+    func updateUIViewController(_ uiViewController: GuardViewController, context: Context) {
+        uiViewController.enabled = enabled
+    }
+
+    final class GuardViewController: UIViewController {
+        var enabled = true {
+            didSet { apply() }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            apply()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            // Leaving this screen: hand both gestures back on, so the
+            // screen underneath keeps its normal back behaviour.
+            setEnabled(true)
+        }
+
+        private func apply() {
+            setEnabled(enabled)
+        }
+
+        private func setEnabled(_ value: Bool) {
+            guard let nav = navigationController else { return }
+            nav.interactivePopGestureRecognizer?.isEnabled = value
+            if #available(iOS 26, *) {
+                nav.interactiveContentPopGestureRecognizer?.isEnabled = value
+            }
+        }
+    }
 }
 
 // MARK: - Hand-pick three exams

@@ -14,14 +14,12 @@
 // backswipe: swipe back from anywhere in the content, the page
 // follows the finger and the return can be cancelled by swiping
 // back — no custom drag, no offset. That gesture only works when
-// the system navigation bar and the default back button are kept,
-// so this screen does NOT hide the bar and does NOT draw a custom
-// header or a custom 返回 button (v24 did, and that is what killed
-// the gesture). In suite mode a left-to-right / right-to-left drag
-// switches passages instead: only the passage follows the finger
-// (a GestureState offset on the passage alone), the top bar stays
-// put, and the system's pop gestures are switched off on later
-// passages so the drag owns the swipe. Leaving without submitting
+// the system navigation bar and the default back button are kept.
+// In suite mode the three passages live in a paging TabView (see
+// SuiteReaderView): swiping left/right turns the page like a book,
+// the pages follow the finger, and the top bar stays put — no
+// hand-rolled drag, which fought the passage ScrollView and rebuilt
+// the whole destination on every switch. Leaving without submitting
 // saves the work as a draft, and reopening offers to resume (asked
 // in the library, before opening).
 // Long-press a word in the questions to look it up in the system dictionary:
@@ -346,60 +344,6 @@ private struct LookupRequest: Identifiable {
 
 // MARK: - Reader
 
-/// A zero-size probe that reaches the hosting UINavigationController so
-/// the reader can switch the system's own pop gestures on and off.
-/// There is no SwiftUI API for them; the only way to touch them is
-/// this UIKit bridge. On iOS 26+ the controller has TWO pop recognizers:
-/// the old edge-only `interactivePopGestureRecognizer` and the new
-/// `interactiveContentPopGestureRecognizer` (swipe back from anywhere
-/// in the content, finger-following, cancelable). Both are enabled here
-/// or both disabled together: in suite mode on a later passage they
-/// must be OFF, or a left-to-right drag would pop back to the library
-/// instead of switching to the previous passage. Every access is
-/// guarded with `if #available(iOS 26, *)` — the content recognizer
-/// does not exist below iOS 26, and touching it there would crash.
-private struct PopGestureGuard: UIViewControllerRepresentable {
-    var enabled: Bool
-
-    func makeUIViewController(context: Context) -> GuardViewController {
-        GuardViewController()
-    }
-
-    func updateUIViewController(_ uiViewController: GuardViewController, context: Context) {
-        uiViewController.enabled = enabled
-    }
-
-    final class GuardViewController: UIViewController {
-        var enabled = true {
-            didSet { apply() }
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            apply()
-        }
-
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            // Leaving this screen: hand both gestures back on, so the
-            // screen underneath keeps its normal back behaviour.
-            setEnabled(true)
-        }
-
-        private func apply() {
-            setEnabled(enabled)
-        }
-
-        private func setEnabled(_ value: Bool) {
-            guard let nav = navigationController else { return }
-            nav.interactivePopGestureRecognizer?.isEnabled = value
-            if #available(iOS 26, *) {
-                nav.interactiveContentPopGestureRecognizer?.isEnabled = value
-            }
-        }
-    }
-}
-
 struct ReaderView: View {
     let exam: Exam
     let context: ReaderContext
@@ -415,18 +359,15 @@ struct ReaderView: View {
     /// Set once the open mode has been applied, so re-appearing (e.g.
     /// after the dictionary sheet closes) does not re-apply it.
     @State private var openModeApplied = false
-    /// How far the passage has been dragged during a suite switch
-    /// swipe. A GestureState (not @State): it follows the finger
-    /// while the drag is live and snaps back to 0 when the drag ends,
-    /// without re-rendering the whole reader on every move. It is
-    /// applied ONLY to the passage — the system navigation bar stays
-    /// put, as the user asked. Back (return) is NOT handled here at
-    /// all: on iOS 26+ the system navigation controller's own content
-    /// backswipe (swipe back from anywhere in the content, finger-
-    /// following, cancelable) does it, and it only works when the
-    /// system bar and the default back button are kept — which is why
-    /// v24's hidden bar + custom header are gone in this version.
-    @GestureState private var switchDragOffset: CGFloat = 0
+    /// This reader's own passage index within the suite, derived from
+    /// its fixed exam (not the session's shared currentIndex). The
+    /// toolbar's 第 x/y 篇 display and the prev/next buttons use this,
+    /// so each page of the suite's paging TabView shows its own
+    /// position even while the session cursor points elsewhere.
+    private var suiteIndex: Int? {
+        guard let session = suiteSession else { return nil }
+        return session.exams.firstIndex(where: { $0.examId == exam.examId })
+    }
     /// The submitted record being viewed, if this exam was already
     /// submitted and has no unfinished draft: opening it shows the last
     /// record directly (answers + score) instead of a fresh attempt, and
@@ -497,16 +438,6 @@ struct ReaderView: View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
                 passageView
-                    // Suite mode only: a clear left-to-right drag goes
-                    // to the previous passage, right-to-left to the next
-                    // one. The passage alone follows the finger; the
-                    // system navigation bar stays put.
-                    .simultaneousGesture(switchGesture)
-                    // The passage follows the finger during a suite
-                    // switch drag; releasing short (or swiping back)
-                    // springs it back, animated by this spring.
-                    .offset(x: switchDragOffset)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: switchDragOffset)
                 if showQuestions && !showScore {
                     questionsPanel(screenHeight: geo.size.height)
                         .transition(.move(edge: .bottom))
@@ -539,21 +470,22 @@ struct ReaderView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                if let session = suiteSession {
+                if let session = suiteSession, let index = suiteIndex {
                     // Suite mode: which passage this is, with buttons to
                     // move to the previous / next one (the swipe does the
-                    // same thing).
+                    // same thing). The index is this page's own, so each
+                    // page of the paging TabView shows its own position.
                     HStack(spacing: 10) {
-                        Button { switchSuitePassage(to: session.currentIndex - 1) } label: {
+                        Button { switchSuitePassage(to: index - 1) } label: {
                             Image(systemName: "chevron.left")
                         }
-                        .disabled(session.currentIndex == 0)
-                        Text("第 \(session.currentIndex + 1)/\(session.exams.count) 篇")
+                        .disabled(index == 0)
+                        Text("第 \(index + 1)/\(session.exams.count) 篇")
                             .font(.headline)
-                        Button { switchSuitePassage(to: session.currentIndex + 1) } label: {
+                        Button { switchSuitePassage(to: index + 1) } label: {
                             Image(systemName: "chevron.right")
                         }
-                        .disabled(session.currentIndex >= session.exams.count - 1)
+                        .disabled(index >= session.exams.count - 1)
                     }
                 } else {
                     Text(exam.title).font(.headline).lineLimit(1)
@@ -580,10 +512,6 @@ struct ReaderView: View {
                 }
             }
         }
-        // Guard the system's own pop gestures: in suite mode on a later
-        // passage they are off, so a left-to-right drag switches to the
-        // previous passage instead of popping to the library.
-        .background(PopGestureGuard(enabled: nativePopEnabled))
         .alert(item: $activeAlert) { alert in
             switch alert {
             case .submitConfirm:
@@ -607,6 +535,19 @@ struct ReaderView: View {
         .onAppear { onAppear() }
         .onDisappear { saveDraftIfNeeded() }
         .onReceive(ticker) { _ in tick() }
+        // Suite mode: keep this passage's answers in the session as
+        // they are given, so swiping to another page of the paging
+        // TabView never loses them — the page switch does not go
+        // through switchSuitePassage, so nothing else saves them on
+        // the way out. This only writes the in-memory session
+        // (answersByExam is not @Published, so it triggers no
+        // re-render); the draft file itself is still written on
+        // disappear, in saveDraftIfNeeded.
+        .onChange(of: answers) { newAnswers in
+            if let session = suiteSession {
+                session.answersByExam[exam.examId] = newAnswers
+            }
+        }
         .onChange(of: showQuestions) { isOpen in
             if isOpen { panelHeightFraction = 0.45; dragBaseFraction = 0.45 }
         }
@@ -917,75 +858,16 @@ struct ReaderView: View {
 
     /// Move to another passage of the suite, keeping the answers of the
     /// passage being left. The switch goes through the suite screen's
-    /// callback (onSwitch), which updates the suite's current index AND
-    /// the suite screen's own state, so its navigation destination
-    /// rebuilds this reader for the new passage (which loads that
-    /// passage's saved answers on appear).
+    /// callback (onSwitch), which updates the session's current index;
+    /// the suite reader's paging TabView is bound to that index, so it
+    /// animates to the new passage (which loads that passage's saved
+    /// answers on appear).
     private func switchSuitePassage(to index: Int) {
         guard let session = suiteSession,
               index >= 0, index < session.exams.count,
               index != session.currentIndex else { return }
         session.answersByExam[exam.examId] = answers
         onSwitchPassage?(index)
-    }
-
-    /// A clear horizontal drag anywhere on the passage, suite mode
-    /// ONLY, to switch passages: left-to-right goes to the previous
-    /// passage, right-to-left to the next one. The passage follows
-    /// the finger while the drag is live (switchDragOffset, a
-    /// GestureState on the passage alone — the system navigation bar
-    /// stays put), and releasing past 100pt switches, while releasing
-    /// short of it — or swiping back — lets it spring back (the
-    /// GestureState resets to 0, animated by the spring on the
-    /// offset). Vertical scrolling is untouched: the drag must be
-    /// mostly sideways and far enough to count. Back (return) is NOT
-    /// handled here: in single mode, and on the first suite passage,
-    /// the system's own iOS 26 content backswipe does it; on later
-    /// suite passages the native pop gestures are disabled (see
-    /// PopGestureGuard) so this drag can own the swipe instead of
-    /// the system popping back to the library.
-    private var switchGesture: some Gesture {
-        DragGesture(minimumDistance: 40)
-            .updating($switchDragOffset) { value, state, _ in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                guard abs(dx) > abs(dy) * 1.5,
-                      let session = suiteSession else { state = 0; return }
-                if dx > 0, session.currentIndex > 0 {
-                    // Left-to-right: previous passage.
-                    state = dx
-                } else if dx < 0, session.currentIndex < session.exams.count - 1 {
-                    // Right-to-left: next passage.
-                    state = dx
-                } else {
-                    state = 0
-                }
-            }
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                guard abs(dx) > abs(dy) * 1.5,
-                      let session = suiteSession else { return }
-                if dx > 100, session.currentIndex > 0 {
-                    switchSuitePassage(to: session.currentIndex - 1)
-                } else if dx < -100, session.currentIndex < session.exams.count - 1 {
-                    switchSuitePassage(to: session.currentIndex + 1)
-                }
-                // Otherwise too short, or swiped back: the GestureState
-                // resets to 0 on its own (spring-animated by the
-                // offset's animation), which cancels the switch.
-            }
-    }
-
-    /// Whether the system's own pop gestures (edge swipe and the iOS 26
-    /// content backswipe) should stay enabled on this screen. They are
-    /// ON in single mode and on the first suite passage, so back works
-    /// natively there. They are OFF on later suite passages, where a
-    /// left-to-right drag means "previous passage", not "pop to the
-    /// library" — the switch drag above owns the swipe there instead.
-    private var nativePopEnabled: Bool {
-        guard let session = suiteSession else { return true }
-        return session.currentIndex == 0
     }
 
     private func togglePause() {
@@ -996,6 +878,10 @@ struct ReaderView: View {
     private func tick() {
         guard !isReview, !showScore, viewingRecord == nil, !didSubmit else { return }
         if let session = suiteSession {
+            // The suite's paging TabView keeps all three readers alive,
+            // so all three tickers run — but only the passage on screen
+            // may auto-submit when the shared countdown expires.
+            guard exam.examId == session.exams[session.currentIndex].examId else { return }
             if session.remainingSeconds <= 0 && !timerExpiredHandled {
                 timerExpiredHandled = true
                 submit()
