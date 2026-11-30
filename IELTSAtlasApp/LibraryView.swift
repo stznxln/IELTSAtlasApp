@@ -173,8 +173,8 @@ struct LibraryView: View {
             HStack(spacing: 8) {
                 filterMenu(title: "分类", options: ["全部", "P1", "P2", "P3"], selection: $categoryFilter)
                 filterMenu(title: "频率", options: ["全部", "高频", "中频", "低频"], selection: $frequencyFilter)
-                filterMenu(title: "题型", options: [(value: "全部", label: "全部")] + QuestionTypeLabel.allTypes.map { (value: $0, label: QuestionTypeLabel.short($0)) }, selection: $questionTypeFilter)
                 filterMenu(title: "状态", options: ["全部", "未做", "正在做", "已提交"], selection: $statusFilter)
+                filterMenu(title: "题型", options: [(value: "全部", label: "全部")] + QuestionTypeLabel.allTypes.map { (value: $0, label: QuestionTypeLabel.short($0)) }, selection: $questionTypeFilter)
             }
             .padding(.horizontal)
         }
@@ -216,8 +216,12 @@ struct LibraryView: View {
     }
 
     private var examList: some View {
+        // Sorted alphabetically by title (case-insensitive, so 'A ...'
+        // comes before 'a ...' and digits sort before letters), after
+        // all four filters have been applied.
         let exams = dataStore.filteredExams(query: query, category: categoryFilter, frequency: frequencyFilter, questionType: questionTypeFilter)
             .filter { statusFilter == "全部" || status(of: $0) == statusFilter }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         return List(exams) { exam in
             // The whole row is one Button: the label fills the row width
             // and the press style makes the full row the hit area with a
