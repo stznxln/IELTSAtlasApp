@@ -9,9 +9,18 @@ import SwiftUI
 /// rounded rectangle in the system's fill colour, not a sharp-cornered
 /// slab: on iOS 27 the rows are rounded cards (insetGrouped), and a
 /// square grey block inside one looks wrong.
+/// The press feedback for a tappable row (library, records history,
+/// suite drafts/finished). The highlight is a rounded rectangle in
+/// the system fill colour — and it is deliberately larger than the
+/// text: the label gets padding first, so the background extends
+/// past the words on every side instead of hugging them (a tight
+/// highlight looks cramped). A plain button in a List shows no
+/// feedback at all, which is why the rows use this style.
 struct RowPressButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 10)
@@ -28,6 +37,9 @@ struct LibraryView: View {
     @State private var categoryFilter = "全部"
     @State private var frequencyFilter = "全部"
     @State private var questionTypeFilter = "全部"
+    /// 全部 / 未做 / 正在做 / 已提交. 未做 = 无草稿也无提交记录；
+    /// 正在做 = 有未完成的草稿（答过题但没提交）；已提交 = 有提交记录。
+    @State private var statusFilter = "全部"
     @State private var selectedExam: Exam?
     /// How the selected exam should open (set by the pre-open prompt).
     @State private var openMode: SingleOpenMode = .fresh
@@ -49,7 +61,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                filterChips
+                filterBar
                 if !dataStore.isLoaded {
                     Spacer()
                     if let error = dataStore.loadError {
@@ -150,36 +162,62 @@ struct LibraryView: View {
         }
     }
 
-    private var filterChips: some View {
-        VStack(spacing: 8) {
-            chipRow(title: "分类", options: ["全部", "P1", "P2", "P3"], selection: $categoryFilter)
-            chipRow(title: "频率", options: ["全部", "高频", "中频", "低频"], selection: $frequencyFilter)
-            chipRow(title: "题型", options: [(value: "全部", label: "全部")] + QuestionTypeLabel.allTypes.map { (value: $0, label: QuestionTypeLabel.short($0)) }, selection: $questionTypeFilter)
+    /// The filters as ONE row of Menu buttons （分类 / 频率 / 题型 /
+    /// 状态）, not four rows of chips: four chip rows plus the search
+    /// bar took ~110 pt and pushed the list far down. Each Menu shows
+    /// its current value (e.g. 分类：P1, 状态：未做); tapping it opens
+    /// the options. A horizontal scroll is there only in case the
+    /// four buttons do not fit on a narrow screen.
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterMenu(title: "分类", options: ["全部", "P1", "P2", "P3"], selection: $categoryFilter)
+                filterMenu(title: "频率", options: ["全部", "高频", "中频", "低频"], selection: $frequencyFilter)
+                filterMenu(title: "题型", options: [(value: "全部", label: "全部")] + QuestionTypeLabel.allTypes.map { (value: $0, label: QuestionTypeLabel.short($0)) }, selection: $questionTypeFilter)
+                filterMenu(title: "状态", options: ["全部", "未做", "正在做", "已提交"], selection: $statusFilter)
+            }
+            .padding(.horizontal)
         }
         .padding(.vertical, 8)
     }
 
-    private func chipRow(title: String, options: [String], selection: Binding<String>) -> some View {
-        chipRow(title: title, options: options.map { (value: $0, label: $0) }, selection: selection)
+    private func filterMenu(title: String, options: [String], selection: Binding<String>) -> some View {
+        filterMenu(title: title, options: options.map { (value: $0, label: $0) }, selection: selection)
     }
 
-    private func chipRow(title: String, options: [(value: String, label: String)], selection: Binding<String>) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Text(title).font(.caption).foregroundColor(.secondary)
-                ForEach(options, id: \.value) { option in
-                    Button(option.label) { selection.wrappedValue = option.value }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(selection.wrappedValue == option.value ? .blue : .gray)
-                }
+    private func filterMenu(title: String, options: [(value: String, label: String)], selection: Binding<String>) -> some View {
+        let current = options.first(where: { $0.value == selection.wrappedValue })?.label ?? selection.wrappedValue
+        return Menu {
+            ForEach(options, id: \.value) { option in
+                Button(option.label) { selection.wrappedValue = option.value }
             }
-            .padding(.horizontal)
+        } label: {
+            HStack(spacing: 2) {
+                Text(title).foregroundColor(.secondary)
+                Text(current)
+                Image(systemName: "chevron.down").font(.caption2).foregroundColor(.secondary)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
         }
+    }
+
+    /// This exam's practice status, for the 状态 filter. 已提交 = a
+    /// submitted record exists; 正在做 = an unfinished draft exists
+    /// (the user answered something but has not submitted); 未做 =
+    /// neither. A draft is only saved when at least one question was
+    /// answered (see saveDraftIfNeeded), so merely opening an exam
+    /// never makes it 正在做.
+    private func status(of exam: Exam) -> String {
+        if recordStore.hasPractised(exam.examId) { return "已提交" }
+        if recordStore.singleDraft(for: exam.examId) != nil { return "正在做" }
+        return "未做"
     }
 
     private var examList: some View {
         let exams = dataStore.filteredExams(query: query, category: categoryFilter, frequency: frequencyFilter, questionType: questionTypeFilter)
+            .filter { statusFilter == "全部" || status(of: $0) == statusFilter }
         return List(exams) { exam in
             // The whole row is one Button: the label fills the row width
             // and the press style makes the full row the hit area with a

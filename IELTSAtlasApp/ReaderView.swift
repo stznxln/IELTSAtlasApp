@@ -905,18 +905,24 @@ struct ReaderView: View {
     /// passage, the answers per passage, the submitted results and the
     /// time spent). A submitted single reading and a finished suite
     /// are already finished records, so nothing is saved for them.
+    /// And nothing is saved at all when no question was answered:
+    /// merely opening an exam and reading it must not leave a draft
+    /// behind, or the library would prompt "继续上次的练习？" next
+    /// time for work that never started.
     private func saveDraftIfNeeded() {
         guard !isReview, !didSubmit, viewingRecord == nil else { return }
         switch context {
         case .single(_, _):
-            if !answers.isEmpty || elapsedSeconds > 0 {
-                recordStore.saveSingleDraft(SingleDraft(
-                    examId: exam.examId, answers: answers,
-                    elapsedSeconds: elapsedSeconds, date: Date()))
-            }
+            guard !answers.isEmpty else { return }
+            recordStore.saveSingleDraft(SingleDraft(
+                examId: exam.examId, answers: answers,
+                elapsedSeconds: elapsedSeconds, date: Date()))
         case .suite(let session, _, _):
             guard !session.isComplete else { return }
             session.answersByExam[exam.examId] = answers
+            // Only when somebody answered something in this session
+            // (any passage): an untouched suite leaves no draft.
+            guard session.answersByExam.values.contains(where: { !$0.isEmpty }) else { return }
             recordStore.saveSuiteDraft(SuiteDraft(
                 sessionId: session.id,
                 examIds: session.exams.map { $0.examId },
