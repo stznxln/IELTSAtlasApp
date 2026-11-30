@@ -241,7 +241,7 @@ struct SuiteRecordDetailView: View {
 }
 
 /// One passage chosen for review from a suite record.
-private struct ReviewEntry: Identifiable {
+private struct ReviewEntry: Identifiable, Hashable {
     let exam: Exam
     let record: PracticeRecord
     var id: String { record.id }
