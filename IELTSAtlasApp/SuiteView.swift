@@ -15,6 +15,10 @@ struct SuiteView: View {
     /// is why tapping 下一篇 or swiping did nothing. This @State mirrors
     /// it and drives the destination instead; goToPassage updates both.
     @State private var displayedIndex = 0
+    /// Which way the passage is switching (1 = to the next passage,
+    /// -1 = to the previous one): the destination slides in from that
+    /// side, like turning a page on the home screen, instead of snapping.
+    @State private var switchDirection = 1
     @State private var showPicker = false
     @State private var picked: [String: Exam] = [:]  // category -> exam
     @State private var combinedResults: [(exam: Exam, results: [QuestionResult])] = []
@@ -48,6 +52,13 @@ struct SuiteView: View {
                     ReaderView(exam: session.exams[displayedIndex],
                                context: .suite(session: session, onAdvance: advance, onSwitch: goToPassage))
                         .id(session.exams[displayedIndex].examId)
+                        // Slide like a home-screen page: the new passage
+                        // comes in from the side it is moving toward, and
+                        // the old one leaves the other way.
+                        .transition(.asymmetric(
+                            insertion: .move(edge: switchDirection > 0 ? .trailing : .leading),
+                            removal: .move(edge: switchDirection > 0 ? .leading : .trailing)
+                        ))
                 }
             }
             .sheet(isPresented: $showPicker) {
@@ -88,8 +99,12 @@ struct SuiteView: View {
         guard let session = session,
               index >= 0, index < session.exams.count,
               index != session.currentIndex else { return }
-        session.currentIndex = index
-        displayedIndex = index
+        // Animate the swap so the passages slide instead of snapping.
+        withAnimation(.easeInOut(duration: 0.3)) {
+            switchDirection = index > session.currentIndex ? 1 : -1
+            session.currentIndex = index
+            displayedIndex = index
+        }
     }
 
     private func advance() {
@@ -107,8 +122,12 @@ struct SuiteView: View {
             }
         }
         if let next = next {
-            session.currentIndex = next
-            displayedIndex = next
+            // Forward to the next unsubmitted passage, sliding like a page.
+            withAnimation(.easeInOut(duration: 0.3)) {
+                switchDirection = 1
+                session.currentIndex = next
+                displayedIndex = next
+            }
         } else {
             // All three done: build the combined record (plain sums, no weighting).
             session.isComplete = true

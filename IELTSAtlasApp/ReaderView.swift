@@ -7,7 +7,10 @@
 // only; scrolling the questions never resizes it, and there is no grabber
 // bar at the top. The question numbers jump to a question without closing
 // the panel, and are only tappable after submitting (before that they just
-// show answered/unanswered). A clear left-to-right drag anywhere on the
+// show answered/unanswered). Once an attempt is submitted — this attempt,
+// a viewed record, or review mode — the reader stays in review: the timer
+// stops, the questions turn read-only, and the top-right button becomes
+// 重做 instead of 提交. A clear left-to-right drag anywhere on the
 // passage goes back; in suite mode the same drag moves between the three
 // passages. Leaving without submitting saves the work as a draft, and
 // reopening offers to resume.
@@ -487,9 +490,10 @@ struct ReaderView: View {
                         Button(timerText) { togglePause() }
                             .font(.system(.body, design: .monospaced))
                             .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
-                        if viewingRecord != nil {
-                            // This exam was already submitted and the last
-                            // record is on screen: redo it from scratch.
+                        if viewingRecord != nil || didSubmit {
+                            // This exam was already submitted (either the
+                            // last record is on screen, or this attempt
+                            // was just submitted): redo it from scratch.
                             Button("重做") { redo() }
                                 .fontWeight(.semibold)
                         } else {
@@ -677,7 +681,7 @@ struct ReaderView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     ForEach(exam.flattenedGroups) { group in
                         GroupQuestionsView(group: group, exam: exam, answers: $answers,
-                                           isReview: isReview || viewingRecord != nil, reviewRecord: viewingRecord ?? reviewRecord,
+                                           isReview: isReview || viewingRecord != nil || didSubmit, reviewRecord: viewingRecord ?? reviewRecord,
                                            activeBlankKey: $activeBlankKey, focusedField: $focusedField,
                                            onWordSelected: { word in lookupRequest = LookupRequest(word: word) })
                             .id("group-\(group.id)")
@@ -726,9 +730,10 @@ struct ReaderView: View {
     /// (title | numbers | answered count | close). Horizontal scrolling
     /// lets the row hold all the numbers without taking a row of its own.
     /// Before submitting they only show the state (blue = answered) and
-    /// cannot be tapped; after submitting they jump to the question in
-    /// the passage — without closing the panel, so the reader can keep
-    /// jumping between questions while reviewing.
+    /// cannot be tapped; after submitting (this attempt, a viewed record,
+    /// or review mode) they jump to the question in the passage — without
+    /// closing the panel, so the reader can keep jumping between
+    /// questions while reviewing.
     private var questionNumberBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -736,7 +741,7 @@ struct ReaderView: View {
                     Button(exam.displayNumber(for: qid)) {
                         jumpQuestionId = qid
                     }
-                    .disabled(!isReview)
+                    .disabled(!(isReview || didSubmit || viewingRecord != nil))
                     .frame(width: 34, height: 34)
                     .background(isAnswered(qid) ? Color.blue : Color.secondary.opacity(0.15))
                     .foregroundColor(isAnswered(qid) ? .white : .primary)
@@ -893,7 +898,7 @@ struct ReaderView: View {
     }
 
     private func tick() {
-        guard !isReview, !showScore, viewingRecord == nil else { return }
+        guard !isReview, !showScore, viewingRecord == nil, !didSubmit else { return }
         if let session = suiteSession {
             if session.remainingSeconds <= 0 && !timerExpiredHandled {
                 timerExpiredHandled = true
