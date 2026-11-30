@@ -80,7 +80,7 @@ final class SuiteSession: ObservableObject {
 }
 
 enum ReaderContext {
-    case single(onSubmit: ([QuestionResult], [String: [String]], Int) -> Void)
+    case single(openMode: SingleOpenMode, onSubmit: ([QuestionResult], [String: [String]], Int) -> Void)
     case suite(session: SuiteSession, onAdvance: () -> Void, onSwitch: (Int) -> Void)
     case review(record: PracticeRecord)
 }
@@ -348,12 +348,9 @@ struct ReaderView: View {
     @State private var showQuestions = false
     @State private var panelHeightFraction: CGFloat = 0.45  // questions panel visible height, fraction of screen (opens at 45%)
     @State private var dragBaseFraction: CGFloat = 0.45     // panel height when the current header drag started
-    /// Set once the resume check has run, so re-appearing (e.g. after the
-    /// dictionary sheet closes) does not ask about the draft again.
-    @State private var resumeChecked = false
-    /// The unfinished single-reading draft found on open, if any; the
-    /// resume alert offers to continue from it or start over.
-    @State private var resumeDraft: SingleDraft?
+    /// Set once the open mode has been applied, so re-appearing (e.g.
+    /// after the dictionary sheet closes) does not re-apply it.
+    @State private var openModeApplied = false
     /// The submitted record being viewed, if this exam was already
     /// submitted and has no unfinished draft: opening it shows the last
     /// record directly (answers + score) instead of a fresh attempt, and
@@ -379,11 +376,9 @@ struct ReaderView: View {
     /// The single alert this screen can show (see activeAlert).
     private enum ReaderAlert: Identifiable {
         case submitConfirm
-        case resumeDraft
         var id: String {
             switch self {
             case .submitConfirm: return "submitConfirm"
-            case .resumeDraft: return "resumeDraft"
             }
         }
     }
@@ -512,22 +507,6 @@ struct ReaderView: View {
                     message: Text("提交后可以看到得分与解析。未作答的题目按错误计分。"),
                     primaryButton: .destructive(Text("提交")) { submit() },
                     secondaryButton: .cancel(Text("取消"))
-                )
-            case .resumeDraft:
-                return Alert(
-                    title: Text("继续上次的练习？"),
-                    message: Text("这篇阅读上次做到一半（已作答 \(resumeDraft?.answers.count ?? 0) 题，用时 \(resumeDraft?.elapsedSeconds ?? 0) 秒），要从上次的地方继续，还是重新开始？"),
-                    primaryButton: .default(Text("继续")) {
-                        if let draft = resumeDraft {
-                            answers = draft.answers
-                            elapsedSeconds = draft.elapsedSeconds
-                        }
-                        resumeDraft = nil
-                    },
-                    secondaryButton: .destructive(Text("重做")) {
-                        recordStore.clearSingleDraft(examId: exam.examId)
-                        resumeDraft = nil
-                    }
                 )
             }
         }
@@ -781,20 +760,21 @@ struct ReaderView: View {
         } else if let session = suiteSession, let saved = session.answersByExam[exam.examId] {
             answers = saved
         }
-        // Single reading: if this exam was left unfinished, offer to
-        // pick it up where it was left off. Only asked once per open,
-        // so re-appearing (e.g. after the dictionary sheet closes)
-        // does not ask again.
-        if !resumeChecked {
-            resumeChecked = true
-            if case .single = context {
-                if let draft = recordStore.singleDraft(for: exam.examId),
-                   !draft.answers.isEmpty || draft.elapsedSeconds > 0 {
-                    resumeDraft = draft
-                    activeAlert = .resumeDraft
-                } else if let record = recordStore.latestRecord(for: exam.examId) {
-                    // Already submitted and nothing unfinished: show the
-                    // last record directly (answers + score), no prompt.
+        // Single reading: the library already asked (before opening)
+        // whether to continue, redo or view the record, and passed the
+        // choice in the open mode — apply it once here, so re-appearing
+        // (e.g. after the dictionary sheet closes) does not re-apply it.
+        if !openModeApplied {
+            openModeApplied = true
+            if case .single(let openMode, _) = context {
+                switch openMode {
+                case .fresh:
+                    break
+                case .resumeDraft(let draft):
+                    answers = draft.answers
+                    elapsedSeconds = draft.elapsedSeconds
+                case .viewRecord(let record):
+                    // Show the last record directly (answers + score).
                     // The top-right button is 重做 for a fresh attempt.
                     viewingRecord = record
                     answers = record.answers
@@ -828,7 +808,7 @@ struct ReaderView: View {
     private func saveDraftIfNeeded() {
         guard !isReview, !didSubmit, viewingRecord == nil else { return }
         switch context {
-        case .single:
+        case .single(_, _):
             if !answers.isEmpty || elapsedSeconds > 0 {
                 recordStore.saveSingleDraft(SingleDraft(
                     examId: exam.examId, answers: answers,
@@ -920,7 +900,7 @@ struct ReaderView: View {
         // in a suite) is visible.
         showQuestions = false
         switch context {
-        case .single(let onSubmit):
+        case .single(_, let onSubmit):
             // Submitted: the unfinished draft for this exam is done.
             recordStore.clearSingleDraft(examId: exam.examId)
             scoreResults = results

@@ -23,7 +23,22 @@ struct LibraryView: View {
     @State private var frequencyFilter = "全部"
     @State private var questionTypeFilter = "全部"
     @State private var selectedExam: Exam?
+    /// How the selected exam should open (set by the pre-open prompt).
+    @State private var openMode: SingleOpenMode = .fresh
     @State private var reviewRecord: PracticeRecord?
+    /// The exam the user tapped that needs a choice first (unfinished
+    /// draft, or already submitted): the prompt asks before the article
+    /// opens, instead of opening first and asking inside the reader.
+    @State private var openPrompt: SingleOpenPrompt?
+
+    /// A pending open that needs the user to choose first. Identifiable
+    /// so it can drive the alert.
+    private struct SingleOpenPrompt: Identifiable {
+        let id = UUID()
+        let exam: Exam
+        let draft: SingleDraft?
+        let record: PracticeRecord?
+    }
 
     var body: some View {
         NavigationStack {
@@ -44,10 +59,44 @@ struct LibraryView: View {
             }
             .navigationTitle("题库")
             .navigationDestination(item: $selectedExam) { exam in
-                ReaderView(exam: exam, context: .single(onSubmit: { results, answers, elapsed in
+                ReaderView(exam: exam, context: .single(openMode: openMode, onSubmit: { results, answers, elapsed in
                     saveRecord(exam: exam, results: results, answers: answers, elapsed: elapsed)
                 }))
                 .id(exam.examId)
+            }
+            // The pre-open prompt: asked in the library, before the
+            // article opens. 取消 just dismisses it and opens nothing.
+            .alert(openPromptTitle, isPresented: Binding(
+                get: { openPrompt != nil },
+                set: { if !$0 { openPrompt = nil } }
+            ), presenting: openPrompt) { prompt in
+                if let draft = prompt.draft {
+                    Button("继续") {
+                        openMode = .resumeDraft(draft)
+                        selectedExam = prompt.exam
+                    }
+                    Button("重做", role: .destructive) {
+                        recordStore.clearSingleDraft(examId: prompt.exam.examId)
+                        openMode = .fresh
+                        selectedExam = prompt.exam
+                    }
+                } else if let record = prompt.record {
+                    Button("继续查看") {
+                        openMode = .viewRecord(record)
+                        selectedExam = prompt.exam
+                    }
+                    Button("重做", role: .destructive) {
+                        openMode = .fresh
+                        selectedExam = prompt.exam
+                    }
+                }
+                Button("取消", role: .cancel) { }
+            } message: { prompt in
+                if let draft = prompt.draft {
+                    Text("这篇阅读上次做到一半（已作答 \(draft.answers.count) 题，用时 \(draft.elapsedSeconds) 秒），要从上次的地方继续，还是重新开始？")
+                } else if let record = prompt.record {
+                    Text("上次得分 \(record.scoreText)，要查看上次的记录，还是重新做一遍？")
+                }
             }
             .navigationDestination(item: $reviewRecord) { record in
                 if let exam = dataStore.exam(id: record.examId) {
@@ -56,6 +105,29 @@ struct LibraryView: View {
                     Text("找不到该篇目的题库数据。").padding()
                 }
             }
+        }
+    }
+
+    /// The pre-open prompt's title, from what the tapped exam has.
+    private var openPromptTitle: String {
+        if openPrompt?.draft != nil { return "继续上次的练习？" }
+        if openPrompt?.record != nil { return "这篇已经做过了" }
+        return ""
+    }
+
+    /// Tapping an exam: if it was left unfinished, or already submitted,
+    /// ask FIRST (before the article opens) whether to continue, redo or
+    /// cancel; otherwise open it straight away.
+    private func tapExam(_ exam: Exam) {
+        lightHaptic()
+        if let draft = recordStore.singleDraft(for: exam.examId),
+           !draft.answers.isEmpty || draft.elapsedSeconds > 0 {
+            openPrompt = SingleOpenPrompt(exam: exam, draft: draft, record: nil)
+        } else if let record = recordStore.latestRecord(for: exam.examId) {
+            openPrompt = SingleOpenPrompt(exam: exam, draft: nil, record: record)
+        } else {
+            openMode = .fresh
+            selectedExam = exam
         }
     }
 
@@ -107,7 +179,7 @@ struct LibraryView: View {
             // visible pressed highlight. The type tags use FlowLayout, not
             // a horizontal ScrollView, so no subview swallows taps in its
             // band (tapping the tags used to do nothing).
-            Button { selectedExam = exam; lightHaptic() } label: {
+            Button { tapExam(exam) } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(exam.title).font(.body).fontWeight(.medium)

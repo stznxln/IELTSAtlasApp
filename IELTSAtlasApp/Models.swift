@@ -365,6 +365,16 @@ struct SingleDraft: Codable, Identifiable, Hashable {
     var date: Date
 }
 
+/// How a single reading is opened from the library. The library asks
+/// FIRST (before the article opens) when there is something to decide —
+/// an unfinished draft, or a submitted record — and passes the choice
+/// here, so the reader just opens in that mode without asking again.
+enum SingleOpenMode {
+    case fresh
+    case resumeDraft(SingleDraft)
+    case viewRecord(PracticeRecord)
+}
+
 // A suite left unfinished: which three exams, where the reader was, the
 // answers per exam and the time spent. Saved when the reader leaves
 // without finishing the suite; cleared when the suite is submitted.
