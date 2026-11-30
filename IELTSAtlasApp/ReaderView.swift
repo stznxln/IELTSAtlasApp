@@ -11,9 +11,12 @@
 // a viewed record, or review mode — the reader stays in review: the timer
 // stops, the questions turn read-only, and the top-right button becomes
 // 重做 instead of 提交. A clear left-to-right drag anywhere on the
-// passage goes back; in suite mode the same drag moves between the three
-// passages. Leaving without submitting saves the work as a draft, and
-// reopening offers to resume.
+// passage goes back, interactive like the system's edge swipe-back: the
+// reader follows the finger, and releasing past the threshold goes back
+// while releasing short of it — or swiping back left — springs it back
+// (cancels the return); in suite mode the same drag moves between the
+// three passages. Leaving without submitting saves the work as a draft,
+// and reopening offers to resume (asked in the library, before opening).
 // Long-press a word in the questions to look it up in the system dictionary:
 // all question text (stems, statements, options, assign stems, completion
 // text) is a selectable UITextView, so the system's own long-press selects
@@ -351,6 +354,12 @@ struct ReaderView: View {
     /// Set once the open mode has been applied, so re-appearing (e.g.
     /// after the dictionary sheet closes) does not re-apply it.
     @State private var openModeApplied = false
+    /// How far the whole reader has been dragged right during a
+    /// back swipe. The reader follows the finger (interactive, like
+    /// the system's edge swipe-back); releasing past the threshold
+    /// goes back, releasing short of it — or swiping back left —
+    /// springs it back into place (cancels the return).
+    @State private var backDragOffset: CGFloat = 0
     /// The submitted record being viewed, if this exam was already
     /// submitted and has no unfinished draft: opening it shows the last
     /// record directly (answers + score) instead of a fresh attempt, and
@@ -433,6 +442,10 @@ struct ReaderView: View {
                 }
                 if showScore { scoreOverlay }
             }
+            // The reader follows the finger during a back swipe
+            // (backDragOffset); the navigation bar stays put, the
+            // content slides with the drag.
+            .offset(x: backDragOffset)
             // A spring, like a sheet's own slide: the panel glides up
             // instead of snapping, and settles without bouncing.
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showQuestions)
@@ -844,18 +857,36 @@ struct ReaderView: View {
         onSwitchPassage?(index)
     }
 
-    /// A clear horizontal drag anywhere on the passage. Left-to-right
-    /// goes back (single mode), or to the previous passage in a suite
-    /// (from the first passage it goes back). Right-to-left moves to
-    /// the next passage in a suite. Vertical scrolling is untouched:
-    /// the drag must be mostly sideways and far enough to count.
+    /// A clear horizontal drag anywhere on the passage, interactive
+    /// like the system's edge swipe-back: the reader follows the
+    /// finger as it is dragged right (backDragOffset), and releasing
+    /// past the threshold goes back, while releasing short of it —
+    /// or swiping back left — springs it back into place (cancels
+    /// the return). Left-to-right goes back (single mode), or to the
+    /// previous passage in a suite (from the first passage it goes
+    /// back). Right-to-left moves to the next passage in a suite.
+    /// Vertical scrolling is untouched: the drag must be mostly
+    /// sideways and far enough to count.
     private var swipeGesture: some Gesture {
         DragGesture(minimumDistance: 40)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // Only a mostly-sideways drag to the right moves the
+                // reader; a drag back left reduces the offset (cancel),
+                // and a vertical or right-to-left drag leaves it alone.
+                if dx > 0, abs(dx) > abs(dy) * 1.5 {
+                    backDragOffset = dx
+                } else if dx <= 0 {
+                    backDragOffset = 0
+                }
+            }
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                guard abs(dx) > 80, abs(dx) > abs(dy) * 1.5 else { return }
-                if dx > 0 {
+                if dx > 0, abs(dx) > abs(dy) * 1.5, backDragOffset > 100 {
+                    // Dragged far enough right: go back.
+                    backDragOffset = 0
                     if let session = suiteSession {
                         if session.currentIndex > 0 {
                             switchSuitePassage(to: session.currentIndex - 1)
@@ -865,9 +896,17 @@ struct ReaderView: View {
                     } else {
                         dismiss()
                     }
-                } else if let session = suiteSession,
+                } else if dx < 0, abs(dx) > 80, abs(dx) > abs(dy) * 1.5,
+                          let session = suiteSession,
                           session.currentIndex < session.exams.count - 1 {
+                    // Dragged far enough left: next passage in a suite.
+                    backDragOffset = 0
                     switchSuitePassage(to: session.currentIndex + 1)
+                } else {
+                    // Too short, or swiped back left: spring back (cancel).
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        backDragOffset = 0
+                    }
                 }
             }
     }
