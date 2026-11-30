@@ -1822,6 +1822,8 @@ def clean_exam_title(title):
     full-width brackets ('...【高】'), and a few carry a date or author
     note prefix ('1018纸笔 ...', 'P3 (ds做出来的) - ...'). The 4
     question titles whose '?' became '_' get the '?' back.
+    (v33: also drop the '[Pretest]' tag, empty '()' pairs and stray
+    '·' separators — upstream annotations, not part of the title.)
     """
     if not title:
         return title
@@ -1831,7 +1833,7 @@ def clean_exam_title(title):
         "Science and Filmmaking 电影科学(CGI)": "Science and Filmmaking (CGI)",
         "Tasmania’s Museum of Old and New Art 塔斯马尼亚古今艺术博物馆 MONA": "Tasmania's Museum of Old and New Art MONA",
         "1018纸笔 Looking for inspiration 寻找灵感": "Looking for inspiration",
-        "1025纸笔Speaking of Nothing [Pretest] 闲聊的意义": "Speaking of Nothing [Pretest]",
+        "1025纸笔Speaking of Nothing [Pretest] 闲聊的意义": "Speaking of Nothing",
         "1025纸笔Translating a key to international understanding 翻译的艺术": "Translating a key to international understanding",
         "1115纸笔Should we stop eating meat 是否应该吃素": "Should we stop eating meat",
         "（无题目）  Music Language We All Speak 音乐语言": "Music Language We All Speak",
@@ -1858,7 +1860,13 @@ def clean_exam_title(title):
         else:
             out.append(ch)
             i += 1
-    return re.sub(r"\s+", " ", "".join(out)).strip()
+    title = "".join(out)
+    # v33: drop the '[Pretest]' tag, empty '()' pairs and stray '·'
+    # separators — upstream annotations, not part of the title.
+    title = title.replace("[Pretest]", "")
+    title = re.sub(r"\s*\(\s*\)", "", title)
+    title = re.sub(r"^\s*·\s*|\s*·\s*$", "", title)
+    return re.sub(r"\s+", " ", title).strip()
 
 
 def convert_exam(exam_id, exam, manifest_entry, expl_dir, ctx):
