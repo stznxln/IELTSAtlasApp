@@ -5,12 +5,18 @@ import SwiftUI
 
 /// A row button that fills the whole row and shows a visible pressed
 /// highlight. A plain-styled Button in a List shows no press feedback at
-/// all, so a tap felt dead even when it worked.
+/// all, so a tap felt dead even when it worked. The highlight is a
+/// rounded rectangle in the system's fill colour, not a sharp-cornered
+/// slab: on iOS 27 the rows are rounded cards (insetGrouped), and a
+/// square grey block inside one looks wrong.
 struct RowPressButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
-            .background(configuration.isPressed ? Color.secondary.opacity(0.12) : Color.clear)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(configuration.isPressed ? Color.secondary.opacity(0.12) : Color.clear)
+            )
     }
 }
 
@@ -43,7 +49,6 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                searchBar
                 filterChips
                 if !dataStore.isLoaded {
                     Spacer()
@@ -58,6 +63,10 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("题库")
+            // System search, not the hand-built field: the native
+            // search bar lives in the navigation bar and matches the
+            // iOS 27 look everywhere else in the app.
+            .searchable(text: $query, prompt: "搜索标题或编号")
             .navigationDestination(item: $selectedExam) { exam in
                 ReaderView(exam: exam, context: .single(openMode: openMode, onSubmit: { results, answers, elapsed in
                     saveRecord(exam: exam, results: results, answers: answers, elapsed: elapsed)
@@ -131,18 +140,6 @@ struct LibraryView: View {
         }
     }
 
-    private var searchBar: some View {
-        HStack {
-            Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-            TextField("搜索标题或编号", text: $query)
-        }
-        .padding(8)
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(10)
-        .padding(.horizontal)
-        .padding(.top, 8)
-    }
-
     private var filterChips: some View {
         VStack(spacing: 8) {
             chipRow(title: "分类", options: ["全部", "P1", "P2", "P3"], selection: $categoryFilter)
@@ -210,7 +207,10 @@ struct LibraryView: View {
             }
             .buttonStyle(RowPressButtonStyle())
         }
-        .listStyle(.plain)
+        // Rounded cards, the iOS 27 native list look: the rows are
+        // inset cards instead of full-width slabs, which is also what
+        // makes the rounded press highlight read as native.
+        .listStyle(.insetGrouped)
     }
 
     private func saveRecord(exam: Exam, results: [QuestionResult], answers: [String: [String]], elapsed: Int) {

@@ -161,7 +161,9 @@ struct RecordsView: View {
                         Text(record.scoreText).fontWeight(.semibold)
                     }
                 }
-                .buttonStyle(.plain)
+                // Same press feedback as the library rows: a plain
+                // button in a List shows no feedback at all.
+                .buttonStyle(RowPressButtonStyle())
             }
         }
     }
@@ -194,7 +196,7 @@ struct SuiteRecordDetailView: View {
                     Text("\(correct)/\(total) · \(Int(round(accuracy * 100)))%").fontWeight(.semibold)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowPressButtonStyle())
         }
         .navigationTitle(record.examTitle)
         .navigationBarTitleDisplayMode(.inline)

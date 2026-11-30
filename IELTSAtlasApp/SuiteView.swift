@@ -190,7 +190,9 @@ struct SuiteView: View {
                             .foregroundColor(.blue)
                     }
                 }
-                .buttonStyle(.plain)
+                // Same press feedback as the library rows: a plain
+                // button shows no feedback at all.
+                .buttonStyle(RowPressButtonStyle())
                 Divider()
             }
             ForEach(finished) { record in
@@ -205,7 +207,7 @@ struct SuiteView: View {
                         Text(record.scoreText).fontWeight(.semibold)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RowPressButtonStyle())
                 Divider()
             }
         }

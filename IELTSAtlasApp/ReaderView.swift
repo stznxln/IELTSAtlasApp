@@ -21,7 +21,12 @@
 // hand-rolled drag, which fought the passage ScrollView and rebuilt
 // the whole destination on every switch. Leaving without submitting
 // saves the work as a draft, and reopening offers to resume (asked
-// in the library, before opening).
+// in the library, before opening). The toolbar's 题目 is an icon
+// (list.bullet), not text, and the trailing cluster is fixed-size:
+// the full text cluster overflowed the bar during a page turn and
+// showed a "..." menu beside 提交. The questions panel lifts above
+// the keyboard (keyboardHeight offset) so a focused fill-in field
+// is never covered — a custom overlay gets no automatic avoidance.
 // Long-press a word in the questions to look it up in the system dictionary:
 // all question text (stems, statements, options, assign stems, completion
 // text) is a selectable UITextView, so the system's own long-press selects
@@ -407,6 +412,12 @@ struct ReaderView: View {
     @State private var lookupRequest: LookupRequest?
     @FocusState private var focusedField: String?
     @State private var timerExpiredHandled = false
+    /// Keyboard height, tracked so the questions panel can lift above
+    /// the keyboard when a fill-in field is focused. The panel is a
+    /// custom overlay, not a sheet, so it gets none of the system's
+    /// automatic keyboard avoidance — without this the focused field
+    /// sits under the keyboard.
+    @State private var keyboardHeight: CGFloat = 0
     /// Stored ticker: created once per view identity, so body re-evaluation
     /// cannot spawn duplicate 1-second timers (an inline Timer.publish in
     /// .onReceive would re-subscribe on every render).
@@ -440,6 +451,16 @@ struct ReaderView: View {
                 passageView
                 if showQuestions && !showScore {
                     questionsPanel(screenHeight: geo.size.height)
+                        // Lift the whole panel above the keyboard so a
+                        // focused fill-in field is never covered by it:
+                        // the panel is a custom overlay, so the system
+                        // does not move it on its own. The full keyboard
+                        // height (not capped): a tall (95%) panel's
+                        // header may slide off the top while typing, but
+                        // the field itself is always visible — that is
+                        // what matters while the keyboard is up, and the
+                        // panel returns when the keyboard dismisses.
+                        .offset(y: -keyboardHeight)
                         .transition(.move(edge: .bottom))
                 }
                 if showScore { scoreOverlay }
@@ -493,7 +514,15 @@ struct ReaderView: View {
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 12) {
-                    Button("题目") { showQuestions = true }
+                    // 题目 opens the questions panel: an icon, not text.
+                    // The trailing cluster (题目 + timer + 提交) was wide
+                    // enough that, during a suite page turn, the bar
+                    // briefly overflowed and showed a "..." menu button
+                    // to the right of 提交; an icon keeps it compact so
+                    // the bar fits through the transition.
+                    Button { showQuestions = true } label: {
+                        Image(systemName: "list.bullet")
+                    }
                     if !isReview {
                         Button(timerText) { togglePause() }
                             .font(.system(.body, design: .monospaced))
@@ -510,6 +539,9 @@ struct ReaderView: View {
                         }
                     }
                 }
+                // Never compress during a transition: a squeezed
+                // trailing cluster is what trips the "..." overflow.
+                .fixedSize()
             }
         }
         .alert(item: $activeAlert) { alert in
@@ -550,6 +582,18 @@ struct ReaderView: View {
         }
         .onChange(of: showQuestions) { isOpen in
             if isOpen { panelHeightFraction = 0.45; dragBaseFraction = 0.45 }
+        }
+        // Keyboard: track its height so the questions panel can lift
+        // above it (see the offset on questionsPanel below). The
+        // animation matches the keyboard's own duration.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+            guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+            withAnimation(.easeOut(duration: duration)) { keyboardHeight = frame.height }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
+            let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+            withAnimation(.easeOut(duration: duration)) { keyboardHeight = 0 }
         }
     }
 
