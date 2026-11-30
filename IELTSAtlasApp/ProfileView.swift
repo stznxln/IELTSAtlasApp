@@ -4,11 +4,14 @@ import UniformTypeIdentifiers
 
 struct ProfileView: View {
     @EnvironmentObject private var recordStore: RecordStore
+    @EnvironmentObject private var dataFolderManager: DataFolderManager
     @State private var showExporter = false
     @State private var showImporter = false
     @State private var showClearConfirm = false
+    @State private var showFolderPicker = false
     @State private var exportDocument: RecordsDocument?
     @State private var statusMessage: String?
+    @State private var folderMessage: String?
     @AppStorage("readingFontSize") private var fontSizeRaw: String = ReadingFontSize.standard.rawValue
 
     /// Binding for the font-size picker (the stored value is a string).
@@ -51,6 +54,22 @@ struct ProfileView: View {
                         Text(message).font(.caption).foregroundColor(.secondary)
                     }
                 }
+                Section("存档文件夹") {
+                    LabeledContent("当前位置", value: dataFolderManager.folderName)
+                    Button("选择文件夹") { showFolderPicker = true }
+                    if dataFolderManager.isCustomFolder {
+                        Button("恢复默认位置", role: .destructive) {
+                            dataFolderManager.restoreDefault()
+                            recordStore.reload()
+                            folderMessage = "已恢复到 App 默认位置，数据已搬回。"
+                        }
+                    }
+                    Text("选一个 iCloud 云盘里的文件夹，记录和草稿会存在那里，iCloud 云盘会在设备之间同步。默认是 App 自己的位置，不选就和以前一样。")
+                        .font(.caption).foregroundColor(.secondary)
+                    if let message = folderMessage {
+                        Text(message).font(.caption).foregroundColor(.secondary)
+                    }
+                }
                 Section("说明") {
                     Text("计时：单篇正向计时，从 00:00 开始，超过 20 分钟时间变红；套题三篇共享 60 分钟倒计时，到时自动提交当前篇。")
                         .font(.caption).foregroundColor(.secondary)
@@ -61,6 +80,19 @@ struct ProfileView: View {
             // down. All four tabs use inline titles, so their
             // content starts at the same height.
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showFolderPicker) {
+                FolderPicker { url in
+                    showFolderPicker = false
+                    if dataFolderManager.useFolder(url) {
+                        recordStore.reload()
+                        folderMessage = "已切换到“\(dataFolderManager.folderName)”，数据已搬过去。"
+                    } else {
+                        folderMessage = "切换失败，请再试一次。"
+                    }
+                } onCancel: {
+                    showFolderPicker = false
+                }
+            }
             .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json,
                           defaultFilename: "IELTSAtlasRecords") { result in
                 if case .failure(let error) = result { statusMessage = "导出失败：\(error.localizedDescription)" }

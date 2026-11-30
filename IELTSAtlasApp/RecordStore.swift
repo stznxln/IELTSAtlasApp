@@ -1,5 +1,7 @@
-// RecordStore.swift — local practice history as one JSON file in
-// Application Support. No SwiftData, no cloud, no network.
+// RecordStore.swift — local practice history as JSON files in the
+// data folder (Application Support by default, or a folder the user
+// picked in Profile, e.g. in iCloud Drive). No SwiftData, no cloud,
+// no network — the folder itself is what syncs.
 import Foundation
 import Combine
 
@@ -13,22 +15,28 @@ final class RecordStore: ObservableObject {
     @Published private(set) var suiteDrafts: [String: SuiteDraft] = [:]
 
     private var fileURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = DataFolderManager.shared.dataDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("IELTSAtlasRecords.json")
     }
 
     private var singleDraftsURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return dir.appendingPathComponent("IELTSAtlasSingleDrafts.json")
+        DataFolderManager.shared.dataDirectory.appendingPathComponent("IELTSAtlasSingleDrafts.json")
     }
 
     private var suiteDraftsURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return dir.appendingPathComponent("IELTSAtlasSuiteDrafts.json")
+        DataFolderManager.shared.dataDirectory.appendingPathComponent("IELTSAtlasSuiteDrafts.json")
     }
 
     init() { load(); loadDrafts() }
+
+    /// Re-read everything from the current data folder (after the
+    /// folder was switched in Profile, so the screen shows the new
+    /// folder's records and drafts instead of stale in-memory ones).
+    func reload() {
+        load()
+        loadDrafts()
+    }
 
     func load() {
         guard let data = try? Data(contentsOf: fileURL) else { records = []; return }
@@ -48,10 +56,14 @@ final class RecordStore: ObservableObject {
         if let data = try? Data(contentsOf: singleDraftsURL),
            let decoded = try? JSONDecoder().decode([String: SingleDraft].self, from: data) {
             singleDrafts = decoded
+        } else {
+            singleDrafts = [:]
         }
         if let data = try? Data(contentsOf: suiteDraftsURL),
            let decoded = try? JSONDecoder().decode([String: SuiteDraft].self, from: data) {
             suiteDrafts = decoded
+        } else {
+            suiteDrafts = [:]
         }
     }
 
