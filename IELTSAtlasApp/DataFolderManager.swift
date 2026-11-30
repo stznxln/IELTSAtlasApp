@@ -9,6 +9,7 @@
 // option is needed when saving the bookmark — that option is macOS
 // only and does not compile for iOS.
 import Foundation
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
