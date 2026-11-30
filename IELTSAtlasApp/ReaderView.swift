@@ -10,13 +10,16 @@
 // show answered/unanswered). Once an attempt is submitted — this attempt,
 // a viewed record, or review mode — the reader stays in review: the timer
 // stops, the questions turn read-only, and the top-right button becomes
-// 重做 instead of 提交. A clear left-to-right drag anywhere on the
-// passage goes back, interactive like the system's edge swipe-back: the
-// reader follows the finger, and releasing past the threshold goes back
-// while releasing short of it — or swiping back left — springs it back
-// (cancels the return); in suite mode the same drag moves between the
-// three passages. Leaving without submitting saves the work as a draft,
-// and reopening offers to resume (asked in the library, before opening).
+// 重做 instead of 提交. A clear horizontal drag anywhere on the
+// passage goes back, interactive like the system's edge swipe-back:
+// the WHOLE page — this screen draws its own header inside the
+// content, because the system navigation bar would stay put while
+// the page slides — follows the finger, and releasing past the
+// threshold goes back while releasing short of it — or swiping
+// back — springs it back (cancels the return); in suite mode the
+// same drag moves between the three passages, both directions.
+// Leaving without submitting saves the work as a draft, and
+// reopening offers to resume (asked in the library, before opening).
 // Long-press a word in the questions to look it up in the system dictionary:
 // all question text (stems, statements, options, assign stems, completion
 // text) is a selectable UITextView, so the system's own long-press selects
@@ -354,12 +357,16 @@ struct ReaderView: View {
     /// Set once the open mode has been applied, so re-appearing (e.g.
     /// after the dictionary sheet closes) does not re-apply it.
     @State private var openModeApplied = false
-    /// How far the whole reader has been dragged right during a
-    /// back swipe. The reader follows the finger (interactive, like
-    /// the system's edge swipe-back); releasing past the threshold
-    /// goes back, releasing short of it — or swiping back left —
-    /// springs it back into place (cancels the return).
-    @State private var backDragOffset: CGFloat = 0
+    /// How far the whole reader has been dragged during a swipe.
+    /// The reader follows the finger (interactive, like the system's
+    /// edge swipe-back): left-to-right goes back, or to the previous
+    /// passage in a suite; right-to-left goes to the next passage in
+    /// a suite. Releasing past the threshold completes the move;
+    /// releasing short of it — or swiping back — springs it back
+    /// into place (cancels). The system navigation bar is hidden and
+    /// this screen draws its own header inside the content, so the
+    /// WHOLE page (header included) slides with the finger.
+    @State private var dragOffset: CGFloat = 0
     /// The submitted record being viewed, if this exam was already
     /// submitted and has no unfinished draft: opening it shows the last
     /// record directly (answers + score) instead of a fresh attempt, and
@@ -429,23 +436,30 @@ struct ReaderView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
-                passageView
-                    // Swipe anywhere to go back: a clear left-to-right
-                    // drag, from any point on the screen (not just the
-                    // left edge), returns to the previous screen. In suite
-                    // mode the same drag moves between passages instead
-                    // (right-to-left goes to the next one).
-                    .simultaneousGesture(swipeGesture)
+                VStack(spacing: 0) {
+                    // The screen's own header, drawn inside the
+                    // content (not the system navigation bar): it
+                    // slides with the page during a swipe, so the
+                    // WHOLE page follows the finger.
+                    readerHeader(topInset: geo.safeAreaInsets.top)
+                    passageView
+                }
+                // Swipe anywhere on the passage to go back or switch
+                // passages: a clear left-to-right drag, from any point
+                // on the screen (not just the left edge), returns to
+                // the previous screen. In suite mode the same drag
+                // moves between passages instead (right-to-left goes
+                // to the next one).
+                .simultaneousGesture(swipeGesture)
                 if showQuestions && !showScore {
                     questionsPanel(screenHeight: geo.size.height)
                         .transition(.move(edge: .bottom))
                 }
                 if showScore { scoreOverlay }
             }
-            // The reader follows the finger during a back swipe
-            // (backDragOffset); the navigation bar stays put, the
-            // content slides with the drag.
-            .offset(x: backDragOffset)
+            // The reader follows the finger during a swipe
+            // (dragOffset); the whole page — header included — slides.
+            .offset(x: dragOffset)
             // A spring, like a sheet's own slide: the panel glides up
             // instead of snapping, and settles without bouncing.
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showQuestions)
@@ -457,61 +471,13 @@ struct ReaderView: View {
         // below it. Ignoring the bottom safe area extends the panel's
         // frame down to the screen edge.
         .ignoresSafeArea(edges: .bottom)
-        .navigationBarBackButtonHidden(true)
-        // The library uses a large title; without .inline this screen would
-        // inherit it, leaving a blank band under the toolbar that only
-        // closes up once the passage is scrolled.
-        .navigationBarTitleDisplayMode(.inline)
+        // The system navigation bar is hidden: this screen draws its
+        // own header inside the content (see readerHeader), because
+        // the system bar is rendered by the NavigationStack and would
+        // stay put while the page slides during a swipe.
+        .toolbar(.hidden, for: .navigationBar)
         // Full-screen reading: hide the bottom tab bar while a passage is open.
         .toolbar(.hidden, for: .tabBar)
-        .toolbarBackground(Color(.systemBackground), for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button { dismiss() } label: { Label("返回", systemImage: "chevron.left") }
-            }
-            ToolbarItem(placement: .principal) {
-                if let session = suiteSession {
-                    // Suite mode: which passage this is, with buttons to
-                    // move to the previous / next one (the swipe does the
-                    // same thing).
-                    HStack(spacing: 10) {
-                        Button { switchSuitePassage(to: session.currentIndex - 1) } label: {
-                            Image(systemName: "chevron.left")
-                        }
-                        .disabled(session.currentIndex == 0)
-                        Text("第 \(session.currentIndex + 1)/\(session.exams.count) 篇")
-                            .font(.headline)
-                        Button { switchSuitePassage(to: session.currentIndex + 1) } label: {
-                            Image(systemName: "chevron.right")
-                        }
-                        .disabled(session.currentIndex >= session.exams.count - 1)
-                    }
-                } else {
-                    Text(exam.title).font(.headline).lineLimit(1)
-                }
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                HStack(spacing: 12) {
-                    Button("题目") { showQuestions = true }
-                    if !isReview {
-                        Button(timerText) { togglePause() }
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
-                        if viewingRecord != nil || didSubmit {
-                            // This exam was already submitted (either the
-                            // last record is on screen, or this attempt
-                            // was just submitted): redo it from scratch.
-                            Button("重做") { redo() }
-                                .fontWeight(.semibold)
-                        } else {
-                            Button("提交") { activeAlert = .submitConfirm }
-                                .fontWeight(.semibold)
-                        }
-                    }
-                }
-            }
-        }
         .alert(item: $activeAlert) { alert in
             switch alert {
             case .submitConfirm:
@@ -537,6 +503,65 @@ struct ReaderView: View {
         .onReceive(ticker) { _ in tick() }
         .onChange(of: showQuestions) { isOpen in
             if isOpen { panelHeightFraction = 0.45; dragBaseFraction = 0.45 }
+        }
+    }
+
+    /// The screen's own top bar, drawn inside the content instead of
+    /// the system navigation bar: 返回 on the left, the exam title
+    /// (or the suite 第 x/y 篇 switcher) in the middle, and 题目 /
+    /// timer / 提交 (or 重做) on the right. Same items the toolbar
+    /// used to hold, so nothing is lost — but because it lives
+    /// inside the content it slides with the page during a swipe,
+    /// and the whole page follows the finger.
+    private func readerHeader(topInset: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button { dismiss() } label: { Label("返回", systemImage: "chevron.left") }
+                Spacer()
+                if let session = suiteSession {
+                    // Suite mode: which passage this is, with buttons to
+                    // move to the previous / next one (the swipe does the
+                    // same thing).
+                    HStack(spacing: 10) {
+                        Button { switchSuitePassage(to: session.currentIndex - 1) } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .disabled(session.currentIndex == 0)
+                        Text("第 \(session.currentIndex + 1)/\(session.exams.count) 篇")
+                            .font(.headline)
+                        Button { switchSuitePassage(to: session.currentIndex + 1) } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(session.currentIndex >= session.exams.count - 1)
+                    }
+                } else {
+                    Text(exam.title).font(.headline).lineLimit(1)
+                }
+                Spacer()
+                HStack(spacing: 12) {
+                    Button("题目") { showQuestions = true }
+                    if !isReview {
+                        Button(timerText) { togglePause() }
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
+                        if viewingRecord != nil || didSubmit {
+                            // This exam was already submitted (either the
+                            // last record is on screen, or this attempt
+                            // was just submitted): redo it from scratch.
+                            Button("重做") { redo() }
+                                .fontWeight(.semibold)
+                        } else {
+                            Button("提交") { activeAlert = .submitConfirm }
+                                .fontWeight(.semibold)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, topInset)
+            .padding(.bottom, 8)
+            .background(Color(.systemBackground))
+            Divider()
         }
     }
 
@@ -859,34 +884,39 @@ struct ReaderView: View {
 
     /// A clear horizontal drag anywhere on the passage, interactive
     /// like the system's edge swipe-back: the reader follows the
-    /// finger as it is dragged right (backDragOffset), and releasing
-    /// past the threshold goes back, while releasing short of it —
-    /// or swiping back left — springs it back into place (cancels
-    /// the return). Left-to-right goes back (single mode), or to the
-    /// previous passage in a suite (from the first passage it goes
-    /// back). Right-to-left moves to the next passage in a suite.
-    /// Vertical scrolling is untouched: the drag must be mostly
-    /// sideways and far enough to count.
+    /// finger as it is dragged (dragOffset), and releasing past the
+    /// threshold completes the move, while releasing short of it —
+    /// or swiping back — springs it back into place (cancels).
+    /// Left-to-right goes back (single mode), or to the previous
+    /// passage in a suite (from the first passage it goes back).
+    /// Right-to-left moves to the next passage in a suite. Vertical
+    /// scrolling is untouched: the drag must be mostly sideways and
+    /// far enough to count. The offset is deliberately NOT reset
+    /// before a completed move — the pop/switch transition carries
+    /// the page off-screen from where the finger left it, so the
+    /// motion stays continuous instead of snapping back first.
     private var swipeGesture: some Gesture {
         DragGesture(minimumDistance: 40)
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                // Only a mostly-sideways drag to the right moves the
-                // reader; a drag back left reduces the offset (cancel),
-                // and a vertical or right-to-left drag leaves it alone.
-                if dx > 0, abs(dx) > abs(dy) * 1.5 {
-                    backDragOffset = dx
-                } else if dx <= 0 {
-                    backDragOffset = 0
+                guard abs(dx) > abs(dy) * 1.5 else { dragOffset = 0; return }
+                if dx > 0 {
+                    // Left-to-right: back, or previous passage.
+                    dragOffset = dx
+                } else if let session = suiteSession,
+                          session.currentIndex < session.exams.count - 1 {
+                    // Right-to-left: next passage, suite only.
+                    dragOffset = dx
+                } else {
+                    dragOffset = 0
                 }
             }
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                if dx > 0, abs(dx) > abs(dy) * 1.5, backDragOffset > 100 {
+                if dx > 0, abs(dx) > abs(dy) * 1.5, dragOffset > 100 {
                     // Dragged far enough right: go back.
-                    backDragOffset = 0
                     if let session = suiteSession {
                         if session.currentIndex > 0 {
                             switchSuitePassage(to: session.currentIndex - 1)
@@ -896,16 +926,15 @@ struct ReaderView: View {
                     } else {
                         dismiss()
                     }
-                } else if dx < 0, abs(dx) > 80, abs(dx) > abs(dy) * 1.5,
+                } else if dx < 0, abs(dx) > abs(dy) * 1.5, dragOffset < -100,
                           let session = suiteSession,
                           session.currentIndex < session.exams.count - 1 {
                     // Dragged far enough left: next passage in a suite.
-                    backDragOffset = 0
                     switchSuitePassage(to: session.currentIndex + 1)
                 } else {
-                    // Too short, or swiped back left: spring back (cancel).
+                    // Too short, or swiped back: spring back (cancel).
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        backDragOffset = 0
+                        dragOffset = 0
                     }
                 }
             }
