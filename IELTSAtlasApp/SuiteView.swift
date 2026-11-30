@@ -19,7 +19,6 @@ struct SuiteView: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
-                Text("套题练习").font(.largeTitle).fontWeight(.bold)
                 Text("按 P1 → P2 → P3 各抽一篇，共 60 分钟，计时三篇共享。结束时合并计分。")
                     .font(.subheadline).foregroundColor(.secondary)
                 Button("随机抽一套（优先未练过）") { startRandomSuite() }
@@ -34,6 +33,12 @@ struct SuiteView: View {
                 Spacer()
             }
             .padding()
+            // The title lives in the navigation bar (inline), like the
+            // other three tabs — not as a large title in the content.
+            // The old large in-content title sat at a different height
+            // from the other tabs' bars.
+            .navigationTitle("套题练习")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: Binding(
                 get: { session != nil && !showCombinedScore },
                 set: { if !$0 { session = nil } }

@@ -58,8 +58,8 @@ struct ProfileView: View {
             }
             .navigationTitle("我的")
             // Inline, not large: a large title pushes the list far
-            // down. The suite tab's content starts high, and inline
-            // matches it.
+            // down. All four tabs use inline titles, so their
+            // content starts at the same height.
             .navigationBarTitleDisplayMode(.inline)
             .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json,
                           defaultFilename: "IELTSAtlasRecords") { result in

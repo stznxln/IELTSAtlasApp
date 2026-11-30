@@ -65,13 +65,18 @@ struct LibraryView: View {
             .navigationTitle("题库")
             // Inline, not large: a large title pushes the search and
             // the filter chips (and the list) far down the screen.
-            // The suite tab's own large title sits in its content
-            // instead, so its content starts high — inline matches it.
+            // All four tabs use inline titles, so their content
+            // starts at the same height.
             .navigationBarTitleDisplayMode(.inline)
             // System search, not the hand-built field: the native
             // search bar lives in the navigation bar and matches the
-            // iOS 27 look everywhere else in the app.
-            .searchable(text: $query, prompt: "搜索标题或编号")
+            // iOS 27 look everywhere else in the app. The drawer is
+            // always shown: with the default (automatic) placement
+            // the field is hidden until the user taps just below the
+            // title to reveal it, and when it appears it covers the
+            // first filter row （分类）. Always-on keeps it visible and
+            // in the bar's own layout, so the chips sit below it.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索标题或编号")
             .navigationDestination(item: $selectedExam) { exam in
                 ReaderView(exam: exam, context: .single(openMode: openMode, onSubmit: { results, answers, elapsed in
                     saveRecord(exam: exam, results: results, answers: answers, elapsed: elapsed)

@@ -31,8 +31,8 @@ struct RecordsView: View {
             }
             .navigationTitle("记录")
             // Inline, not large: a large title pushes the statistics
-            // and the history far down. The suite tab's content
-            // starts high, and inline matches it.
+            // and the history far down. All four tabs use inline
+            // titles, so their content starts at the same height.
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $reviewRecord) { record in
                 if let exam = dataStore.exam(id: record.examId) {
