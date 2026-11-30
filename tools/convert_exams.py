@@ -1814,6 +1814,53 @@ FREQ_MAP = {
 }
 
 
+def clean_exam_title(title):
+    """Strip the Chinese translation / annotations out of an exam title
+    (v32: the library shows clean English titles only). The upstream
+    titles carry a Chinese translation after the English ('A Brief
+    History of Tea 茶叶简史'), sometimes a frequency marker in
+    full-width brackets ('...【高】'), and a few carry a date or author
+    note prefix ('1018纸笔 ...', 'P3 (ds做出来的) - ...'). The 4
+    question titles whose '?' became '_' get the '?' back.
+    """
+    if not title:
+        return title
+    # Explicit clean titles for the messy ones the general rule cannot
+    # handle (date / author-note prefixes).
+    overrides = {
+        "Science and Filmmaking 电影科学(CGI)": "Science and Filmmaking (CGI)",
+        "Tasmania’s Museum of Old and New Art 塔斯马尼亚古今艺术博物馆 MONA": "Tasmania's Museum of Old and New Art MONA",
+        "1018纸笔 Looking for inspiration 寻找灵感": "Looking for inspiration",
+        "1025纸笔Speaking of Nothing [Pretest] 闲聊的意义": "Speaking of Nothing [Pretest]",
+        "1025纸笔Translating a key to international understanding 翻译的艺术": "Translating a key to international understanding",
+        "1115纸笔Should we stop eating meat 是否应该吃素": "Should we stop eating meat",
+        "（无题目）  Music Language We All Speak 音乐语言": "Music Language We All Speak",
+        "P3 (ds做出来的) - Music Language We All Speak 音乐语言": "Music Language We All Speak",
+    }
+    if title in overrides:
+        return overrides[title]
+    title = title.replace("_", "?")
+    cjk = re.compile(r"[\u4e00-\u9fff]")
+    fullwidth = re.compile(r"[\uff00-\uffef\u3000-\u303f]")
+    out = []
+    i = 0
+    while i < len(title):
+        ch = title[i]
+        if cjk.match(ch) or fullwidth.match(ch):
+            j = i
+            while j < len(title) and (cjk.match(title[j]) or fullwidth.match(title[j])):
+                j += 1
+            prev = out[-1] if out else ""
+            nxt = title[j] if j < len(title) else ""
+            if prev and not prev.isspace() and nxt and not nxt.isspace():
+                out.append(" ")
+            i = j
+        else:
+            out.append(ch)
+            i += 1
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
 def convert_exam(exam_id, exam, manifest_entry, expl_dir, ctx):
     ctx["exam_id"] = exam_id
     meta = exam.get("meta") or {}
@@ -1937,7 +1984,7 @@ def convert_exam(exam_id, exam, manifest_entry, expl_dir, ctx):
 
     return {
         "examId": exam_id,
-        "title": meta.get("title") or manifest_entry.get("title"),
+        "title": clean_exam_title(meta.get("title") or manifest_entry.get("title")),
         "category": meta.get("category") or manifest_entry.get("category"),
         "frequency": frequency,
         "difficultyScore": manifest_entry.get("difficultyScore"),
