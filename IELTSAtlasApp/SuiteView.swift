@@ -239,6 +239,24 @@ struct SuiteReaderView: View {
     @ObservedObject var session: SuiteSession
     let onAdvance: () -> Void
     let onSwitch: (Int) -> Void
+    /// Ticker so the countdown in the toolbar updates every second:
+    /// remainingSeconds is computed from the clock, not a @Published
+    /// value, so nothing else re-renders the bar once a second.
+    /// `tick` is only a render trigger; the text reads the session.
+    @State private var ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var tick = 0
+
+    private var timerText: String {
+        let s = session.remainingSeconds
+        return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+    private var timerIsLow: Bool { session.remainingSeconds <= 300 }
+    /// Whether the passage on screen is already submitted (its results
+    /// are in the session): the toolbar shows 重做 for it, 提交 for a
+    /// fresh one. resultsByExam is @Published so this updates.
+    private var isCurrentSubmitted: Bool {
+        session.resultsByExam[session.exams[session.currentIndex].examId] != nil
+    }
 
     var body: some View {
         TabView(selection: Binding(
@@ -257,6 +275,40 @@ struct SuiteReaderView: View {
         // library; on later passages they are off, so the same drag
         // pages to the previous passage instead of popping.
         .background(PopGestureGuard(enabled: session.currentIndex == 0))
+        // The suite toolbar lives HERE, on the paging container, not
+        // on each page. A per-page toolbar duplicates during TabView
+        // page turns and overflows the bar with a "..." menu beside
+        // 提交. This one bar never changes when the page turns, so
+        // there is no transition to overflow. Its buttons reach the
+        // visible page through the session's toolbarRequest (the page
+        // consumes it); the timer is session-level already.
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                // No chevron switch buttons: swiping turns the page,
+                // and the buttons crowded the bar.
+                Text("第 \(session.currentIndex + 1)/\(session.exams.count) 篇")
+                    .font(.headline)
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                HStack(spacing: 12) {
+                    Button { session.toolbarRequest = .showQuestions } label: {
+                        Image(systemName: "list.bullet")
+                    }
+                    Button(timerText) { session.togglePause() }
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundColor(timerIsLow ? .red : (session.isPaused ? .gray : .primary))
+                    if isCurrentSubmitted {
+                        Button("重做") { session.toolbarRequest = .redo }
+                            .fontWeight(.semibold)
+                    } else {
+                        Button("提交") { session.toolbarRequest = .submit }
+                            .fontWeight(.semibold)
+                    }
+                }
+                .fixedSize()
+            }
+        }
+        .onReceive(ticker) { _ in tick += 1 }
     }
 }
 

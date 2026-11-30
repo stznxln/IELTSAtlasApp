@@ -63,6 +63,11 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("题库")
+            // Inline, not large: a large title pushes the search and
+            // the filter chips (and the list) far down the screen.
+            // The suite tab's own large title sits in its content
+            // instead, so its content starts high — inline matches it.
+            .navigationBarTitleDisplayMode(.inline)
             // System search, not the hand-built field: the native
             // search bar lives in the navigation bar and matches the
             // iOS 27 look everywhere else in the app.

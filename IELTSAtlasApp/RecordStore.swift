@@ -141,14 +141,14 @@ final class RecordStore: ObservableObject {
 
     // MARK: - Statistics
 
-    var overallAccuracy: Double {
-        let total = records.reduce(0) { $0 + $1.total }
-        let correct = records.reduce(0) { $0 + $1.correct }
-        return total > 0 ? Double(correct) / Double(total) : 0
+    func accuracy(forCategory category: String) -> Double? {
+        accuracy(forCategory: category, in: records)
     }
 
-    func accuracy(forCategory category: String) -> Double? {
-        let subset = records.filter { $0.category == category }
+    /// The same, but over a given slice of records (the trend range):
+    /// the P1/P2/P3 rows in the trend follow the selected range.
+    func accuracy(forCategory category: String, in slice: [PracticeRecord]) -> Double? {
+        let subset = slice.filter { $0.category == category }
         let total = subset.reduce(0) { $0 + $1.total }
         guard total > 0 else { return nil }
         return Double(subset.reduce(0) { $0 + $1.correct }) / Double(total)

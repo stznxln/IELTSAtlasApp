@@ -19,14 +19,21 @@
 // SuiteReaderView): swiping left/right turns the page like a book,
 // the pages follow the finger, and the top bar stays put — no
 // hand-rolled drag, which fought the passage ScrollView and rebuilt
-// the whole destination on every switch. Leaving without submitting
-// saves the work as a draft, and reopening offers to resume (asked
-// in the library, before opening). The toolbar's 题目 is an icon
-// (list.bullet), not text, and the trailing cluster is fixed-size:
-// the full text cluster overflowed the bar during a page turn and
-// showed a "..." menu beside 提交. The questions panel lifts above
-// the keyboard (keyboardHeight offset) so a focused fill-in field
-// is never covered — a custom overlay gets no automatic avoidance.
+// the whole destination on every switch. The suite toolbar lives on
+// that paging container, not on each page: a per-page toolbar
+// duplicated during page turns and overflowed the bar with a "..."
+// menu beside 提交. The container's bar shows 第 x/y 篇 (no chevron
+// switch buttons — swiping is the way to switch), a 题目 icon, the
+// shared countdown and 提交/重做; its buttons reach the visible
+// page through the session's toolbarRequest, which the page consumes.
+// Leaving without submitting saves the work as a draft, and
+// reopening offers to resume (asked in the library, before opening).
+// The toolbar's 题目 is an icon (list.bullet), not text, and the
+// trailing cluster is fixed-size: the full text cluster overflowed
+// the bar during a page turn and showed a "..." menu beside 提交.
+// The questions panel lifts above the keyboard (keyboardHeight
+// offset) so a focused fill-in field is never covered — a custom
+// overlay gets no automatic avoidance.
 // Long-press a word in the questions to look it up in the system dictionary:
 // all question text (stems, statements, options, assign stems, completion
 // text) is a selectable UITextView, so the system's own long-press selects
@@ -47,6 +54,19 @@ func lightHaptic() {
 
 // MARK: - Reader context
 
+/// A one-shot request from the suite toolbar to the visible page.
+/// The toolbar lives on the paging container (SuiteReaderView), not
+/// on each page — a per-page toolbar duplicates during TabView page
+/// turns and overflows the bar with a "..." menu — so the container
+/// cannot touch a page's own @State directly. It sets this instead;
+/// the visible page consumes it (see ReaderView's onChange) and
+/// clears it so the other pages do not act on it again.
+enum SuiteToolbarRequest {
+    case showQuestions
+    case submit
+    case redo
+}
+
 final class SuiteSession: ObservableObject {
     let id: String
     var exams: [Exam]
@@ -54,10 +74,16 @@ final class SuiteSession: ObservableObject {
     let anchor: Date
     @Published var pausedSeconds: TimeInterval = 0
     private var pausedAt: Date?
-    var resultsByExam: [String: [QuestionResult]] = [:]
+    /// Submitted results per exam. @Published so the container toolbar
+    /// (which owns 提交/重做) updates when a passage is submitted.
+    @Published var resultsByExam: [String: [QuestionResult]] = [:]
     var answersByExam: [String: [String: [String]]] = [:]
     var elapsedByExam: [String: Int] = [:]
-    var isPaused = false
+    /// @Published so the container toolbar's timer colour updates when
+    /// the pause toggles (the pause itself is session-level already).
+    @Published var isPaused = false
+    /// One-shot toolbar request for the visible page (see above).
+    @Published var toolbarRequest: SuiteToolbarRequest?
     /// Set when all three passages are submitted and the combined score
     /// is shown; the reader then must not save a draft for this session.
     var isComplete = false
@@ -427,13 +453,6 @@ struct ReaderView: View {
     private var reviewRecord: PracticeRecord? { if case .review(let r) = context { return r }; return nil }
     private var suiteSession: SuiteSession? { if case .suite(let s, _, _) = context { return s }; return nil }
 
-    /// The suite's passage-switch callback (SuiteView): it updates the
-    /// suite's current index AND the SuiteView's own state, so the
-    /// navigation destination rebuilds for the new passage.
-    private var onSwitchPassage: ((Int) -> Void)? {
-        if case .suite(_, _, let onSwitch) = context { return onSwitch }; return nil
-    }
-
     private var timerText: String {
         let s = suiteSession?.remainingSeconds ?? elapsedSeconds
         return String(format: "%02d:%02d", s / 60, s % 60)
@@ -490,58 +509,48 @@ struct ReaderView: View {
         .toolbarBackground(Color(.systemBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                if let session = suiteSession, let index = suiteIndex {
-                    // Suite mode: which passage this is, with buttons to
-                    // move to the previous / next one (the swipe does the
-                    // same thing). The index is this page's own, so each
-                    // page of the paging TabView shows its own position.
-                    HStack(spacing: 10) {
-                        Button { switchSuitePassage(to: index - 1) } label: {
-                            Image(systemName: "chevron.left")
-                        }
-                        .disabled(index == 0)
-                        Text("第 \(index + 1)/\(session.exams.count) 篇")
-                            .font(.headline)
-                        Button { switchSuitePassage(to: index + 1) } label: {
-                            Image(systemName: "chevron.right")
-                        }
-                        .disabled(index >= session.exams.count - 1)
-                    }
-                } else {
+            // Single / review mode only. In suite mode the toolbar
+            // lives on the paging container (SuiteReaderView): a
+            // per-page toolbar here duplicates during TabView page
+            // turns and overflows the bar with a "..." menu beside
+            // 提交, which is what the user saw. An empty toolbar
+            // contributes nothing, so the container's bar is the
+            // only one in suite mode.
+            if suiteSession == nil {
+                ToolbarItem(placement: .principal) {
                     Text(exam.title).font(.headline).lineLimit(1)
                 }
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                HStack(spacing: 12) {
-                    // 题目 opens the questions panel: an icon, not text.
-                    // The trailing cluster (题目 + timer + 提交) was wide
-                    // enough that, during a suite page turn, the bar
-                    // briefly overflowed and showed a "..." menu button
-                    // to the right of 提交; an icon keeps it compact so
-                    // the bar fits through the transition.
-                    Button { showQuestions = true } label: {
-                        Image(systemName: "list.bullet")
-                    }
-                    if !isReview {
-                        Button(timerText) { togglePause() }
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
-                        if viewingRecord != nil || didSubmit {
-                            // This exam was already submitted (either the
-                            // last record is on screen, or this attempt
-                            // was just submitted): redo it from scratch.
-                            Button("重做") { redo() }
-                                .fontWeight(.semibold)
-                        } else {
-                            Button("提交") { activeAlert = .submitConfirm }
-                                .fontWeight(.semibold)
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 12) {
+                        // 题目 opens the questions panel: an icon, not text.
+                        // The trailing cluster (题目 + timer + 提交) was wide
+                        // enough that, during a suite page turn, the bar
+                        // briefly overflowed and showed a "..." menu button
+                        // to the right of 提交; an icon keeps it compact so
+                        // the bar fits through the transition.
+                        Button { showQuestions = true } label: {
+                            Image(systemName: "list.bullet")
+                        }
+                        if !isReview {
+                            Button(timerText) { togglePause() }
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundColor(timerIsLow ? .red : (isPaused ? .gray : .primary))
+                            if viewingRecord != nil || didSubmit {
+                                // This exam was already submitted (either the
+                                // last record is on screen, or this attempt
+                                // was just submitted): redo it from scratch.
+                                Button("重做") { redo() }
+                                    .fontWeight(.semibold)
+                            } else {
+                                Button("提交") { activeAlert = .submitConfirm }
+                                    .fontWeight(.semibold)
+                            }
                         }
                     }
+                    // Never compress during a transition: a squeezed
+                    // trailing cluster is what trips the "..." overflow.
+                    .fixedSize()
                 }
-                // Never compress during a transition: a squeezed
-                // trailing cluster is what trips the "..." overflow.
-                .fixedSize()
             }
         }
         .alert(item: $activeAlert) { alert in
@@ -569,12 +578,12 @@ struct ReaderView: View {
         .onReceive(ticker) { _ in tick() }
         // Suite mode: keep this passage's answers in the session as
         // they are given, so swiping to another page of the paging
-        // TabView never loses them — the page switch does not go
-        // through switchSuitePassage, so nothing else saves them on
-        // the way out. This only writes the in-memory session
-        // (answersByExam is not @Published, so it triggers no
-        // re-render); the draft file itself is still written on
-        // disappear, in saveDraftIfNeeded.
+        // TabView never loses them — the page switch goes through the
+        // TabView binding, not through a switch function, so nothing
+        // else saves them on the way out. This only writes the
+        // in-memory session (answersByExam is not @Published, so it
+        // triggers no re-render); the draft file itself is still
+        // written on disappear, in saveDraftIfNeeded.
         .onChange(of: answers) { newAnswers in
             if let session = suiteSession {
                 session.answersByExam[exam.examId] = newAnswers
@@ -582,6 +591,27 @@ struct ReaderView: View {
         }
         .onChange(of: showQuestions) { isOpen in
             if isOpen { panelHeightFraction = 0.45; dragBaseFraction = 0.45 }
+        }
+        // Suite toolbar requests (see SuiteToolbarRequest): the suite
+        // toolbar lives on the paging container, not on this page, so
+        // it cannot set this page's @State directly. It sets the
+        // session's toolbarRequest instead; the visible page consumes
+        // it here. The paging TabView keeps all three readers alive,
+        // so all three see the request — only the page on screen
+        // (suiteIndex == currentIndex) acts, then clears it so the
+        // others do not act on it again.
+        .onChange(of: suiteSession?.toolbarRequest) { request in
+            guard let request = request, let session = suiteSession,
+                  suiteIndex == session.currentIndex else { return }
+            switch request {
+            case .showQuestions:
+                showQuestions = true
+            case .submit:
+                activeAlert = .submitConfirm
+            case .redo:
+                redo()
+            }
+            session.toolbarRequest = nil
         }
         // Keyboard: track its height so the questions panel can lift
         // above it (see the offset on questionsPanel below). The
@@ -898,20 +928,6 @@ struct ReaderView: View {
         case .review:
             break
         }
-    }
-
-    /// Move to another passage of the suite, keeping the answers of the
-    /// passage being left. The switch goes through the suite screen's
-    /// callback (onSwitch), which updates the session's current index;
-    /// the suite reader's paging TabView is bound to that index, so it
-    /// animates to the new passage (which loads that passage's saved
-    /// answers on appear).
-    private func switchSuitePassage(to index: Int) {
-        guard let session = suiteSession,
-              index >= 0, index < session.exams.count,
-              index != session.currentIndex else { return }
-        session.answersByExam[exam.examId] = answers
-        onSwitchPassage?(index)
     }
 
     private func togglePause() {

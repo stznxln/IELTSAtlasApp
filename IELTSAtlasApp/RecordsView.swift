@@ -19,6 +19,9 @@ struct RecordsView: View {
     @State private var reviewRecord: PracticeRecord?
     @State private var suiteRecord: PracticeRecord?
     @State private var trendRange: TrendRange = .last10
+    /// Per-type accuracy is collapsed by default: it is a long list
+    /// and the trend is what the user checks first.
+    @State private var showByType = false
 
     var body: some View {
         NavigationStack {
@@ -27,6 +30,10 @@ struct RecordsView: View {
                 historySection
             }
             .navigationTitle("记录")
+            // Inline, not large: a large title pushes the statistics
+            // and the history far down. The suite tab's content
+            // starts high, and inline matches it.
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $reviewRecord) { record in
                 if let exam = dataStore.exam(id: record.examId) {
                     ReviewView(exam: exam, record: record)
@@ -71,37 +78,11 @@ struct RecordsView: View {
             if recordStore.records.isEmpty {
                 Text("暂无练习记录。").foregroundColor(.secondary)
             } else {
-                HStack {
-                    Text("总体正确率")
-                    Spacer()
-                    Text(String(format: "%.0f%%", recordStore.overallAccuracy * 100)).fontWeight(.semibold)
-                }
-                ForEach(["P1", "P2", "P3"], id: \.self) { category in
-                    if let accuracy = recordStore.accuracy(forCategory: category) {
-                        HStack {
-                            Text("\(category) 正确率")
-                            Spacer()
-                            Text(String(format: "%.0f%%", accuracy * 100))
-                        }
-                    }
-                }
-                let byType = recordStore.accuracyByType()
-                if !byType.isEmpty {
-                    Text("各题型正确率（最弱在前）").font(.subheadline).fontWeight(.semibold)
-                    ForEach(byType, id: \.type) { entry in
-                        let accuracy = entry.total > 0 ? Double(entry.correct) / Double(entry.total) : 0
-                        HStack {
-                            Text(QuestionTypeLabel.chinese(entry.type))
-                            Spacer()
-                            Text("\(entry.correct)/\(entry.total) · \(Int(round(accuracy * 100)))%")
-                                .foregroundColor(accuracy < 0.6 ? .red : .primary)
-                        }
-                        .font(.caption)
-                    }
-                }
                 // Trend as a line chart: one point per reading, oldest
                 // first. The range picker switches the slice, and the
-                // average below is that slice's weighted accuracy.
+                // average and the P1/P2/P3 rows below are that slice's
+                // numbers (weighted by question count). There is no
+                // separate overall row: the trend's average is it.
                 Text("趋势").font(.subheadline).fontWeight(.semibold)
                 Picker("范围", selection: $trendRange) {
                     ForEach(TrendRange.allCases, id: \.self) { range in
@@ -133,6 +114,33 @@ struct RecordsView: View {
                     Text("平均正确率")
                     Spacer()
                     Text(String(format: "%.0f%%", trendAverage * 100)).fontWeight(.semibold)
+                }
+                ForEach(["P1", "P2", "P3"], id: \.self) { category in
+                    if let accuracy = recordStore.accuracy(forCategory: category, in: trendRecords) {
+                        HStack {
+                            Text("\(category) 正确率")
+                            Spacer()
+                            Text(String(format: "%.0f%%", accuracy * 100))
+                        }
+                    }
+                }
+                // Per-type accuracy, below the trend, collapsed by
+                // default: it is a long list (weakest first) and the
+                // trend is what the user checks first.
+                let byType = recordStore.accuracyByType()
+                if !byType.isEmpty {
+                    DisclosureGroup("各题型正确率（最弱在前）", isExpanded: $showByType) {
+                        ForEach(byType, id: \.type) { entry in
+                            let accuracy = entry.total > 0 ? Double(entry.correct) / Double(entry.total) : 0
+                            HStack {
+                                Text(QuestionTypeLabel.chinese(entry.type))
+                                Spacer()
+                                Text("\(entry.correct)/\(entry.total) · \(Int(round(accuracy * 100)))%")
+                                    .foregroundColor(accuracy < 0.6 ? .red : .primary)
+                            }
+                            .font(.caption)
+                        }
+                    }
                 }
             }
         }

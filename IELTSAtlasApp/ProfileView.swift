@@ -39,13 +39,13 @@ struct ProfileView: View {
                 }
                 Section("练习记录") {
                     Text("共 \(recordStore.records.count) 条记录")
-                    Button("导出记录（JSON）") {
+                    Button("导出记录") {
                         if let data = recordStore.exportData() {
                             exportDocument = RecordsDocument(data: data)
                             showExporter = true
                         }
                     }
-                    Button("导入记录（JSON，按记录 id 合并，不重复）") { showImporter = true }
+                    Button("导入记录") { showImporter = true }
                     Button("清空全部记录", role: .destructive) { showClearConfirm = true }
                     if let message = statusMessage {
                         Text(message).font(.caption).foregroundColor(.secondary)
@@ -57,6 +57,10 @@ struct ProfileView: View {
                 }
             }
             .navigationTitle("我的")
+            // Inline, not large: a large title pushes the list far
+            // down. The suite tab's content starts high, and inline
+            // matches it.
+            .navigationBarTitleDisplayMode(.inline)
             .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json,
                           defaultFilename: "IELTSAtlasRecords") { result in
                 if case .failure(let error) = result { statusMessage = "导出失败：\(error.localizedDescription)" }
