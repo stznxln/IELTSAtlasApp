@@ -20,6 +20,7 @@
 		222222222222222222222411 /* SuiteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222311 /* SuiteView.swift */; };
 		222222222222222222222412 /* RecordsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222312 /* RecordsView.swift */; };
 		222222222222222222222413 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222313 /* ProfileView.swift */; };
+		222222222222222222222415 /* DataFolderManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222314 /* DataFolderManager.swift */; };
 		222222222222222222222451 /* Exams.json in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222351 /* Exams.json */; };
 		222222222222222222222456 /* Dictionary.json in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222414 /* Dictionary.json */; };
 		222222222222222222222452 /* p2-high-134-roller-coaster-diagram.png in Resources */ = {isa = PBXBuildFile; fileRef = 222222222222222222222352 /* p2-high-134-roller-coaster-diagram.png */; };
@@ -43,6 +44,7 @@
 		222222222222222222222311 /* SuiteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuiteView.swift; sourceTree = "<group>"; };
 		222222222222222222222312 /* RecordsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordsView.swift; sourceTree = "<group>"; };
 		222222222222222222222313 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
+		222222222222222222222314 /* DataFolderManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataFolderManager.swift; sourceTree = "<group>"; };
 		222222222222222222222351 /* Exams.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Exams.json; sourceTree = "<group>"; };
 		222222222222222222222414 /* Dictionary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Dictionary.json; sourceTree = "<group>"; };
 		222222222222222222222352 /* p2-high-134-roller-coaster-diagram.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = p2-high-134-roller-coaster-diagram.png; sourceTree = "<group>"; };
@@ -86,6 +88,7 @@
 				222222222222222222222311 /* SuiteView.swift */,
 				222222222222222222222312 /* RecordsView.swift */,
 				222222222222222222222313 /* ProfileView.swift */,
+				222222222222222222222314 /* DataFolderManager.swift */,
 				222222222222222222222351 /* Exams.json */,
 				222222222222222222222414 /* Dictionary.json */,
 				222222222222222222222226 /* Media */,
@@ -200,6 +203,7 @@
 				222222222222222222222411 /* SuiteView.swift in Sources */,
 				222222222222222222222412 /* RecordsView.swift in Sources */,
 				222222222222222222222413 /* ProfileView.swift in Sources */,
+				222222222222222222222415 /* DataFolderManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
