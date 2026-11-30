@@ -17,10 +17,14 @@
 # Notes / limits:
 # - This builds WITHOUT signing (CODE_SIGNING_ALLOWED=NO). The .ipa will
 #   NOT install as-is; sign it yourself afterwards.
-# - Xcode 16.4 is required: Xcode 16.2's iOS 18.2 SDK has no matching
-#   simulator runtime on the macos-15 runner, which breaks the build
-#   (actool error). The workflow falls back to the first Xcode found if
-#   16.4 is not installed on the runner.
+# - Xcode 27 on the xcode-27 runner (macOS 27, Apple Silicon only):
+#   builds with the iOS 27 SDK (Swift 6.4). The project's deployment
+#   target stays iOS 17.0, so it still runs on older phones; new
+#   iOS 26/27 APIs must be guarded with @available. The workflow
+#   prefers Xcode 27.1 (the image default), falling back to the
+#   image-default Xcode.app if 27.1 is not installed.
+#   (Previously Xcode 16.4 on macos-15; switched 2026-11-30 at the
+#   user's request to build with the iOS 27 SDK.)
 # - The project intentionally has no Assets.xcassets / app icon:
 #   including an asset catalog previously broke cloud builds via actool.
 # ---------------------------------------------------------------------------
@@ -43,7 +47,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - name: Check out code
         uses: actions/checkout@v4
@@ -51,7 +55,8 @@ jobs:
       - name: Select Xcode
         run: |
           ls /Applications | grep -i xcode
-          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer || \
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer || \
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || \
             sudo xcode-select -s $(ls -d /Applications/Xcode*.app | head -n 1)/Contents/Developer
           xcodebuild -version
 
