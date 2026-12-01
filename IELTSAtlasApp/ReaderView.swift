@@ -383,6 +383,28 @@ struct ReaderView: View {
     @EnvironmentObject private var dictionaryStore: DictionaryStore
     @Environment(\.dismiss) private var dismiss
 
+    /// The suite session, observed. The suite toolbar lives on the
+    /// paging container (SuiteReaderView), not on this page, so it
+    /// reaches the page through the session's @Published
+    /// toolbarRequest — but this page must OBSERVE the session for
+    /// its .onChange(of: toolbarRequest) to fire at all. Without an
+    /// @ObservedObject here the page never re-renders on a request
+    /// (in suite mode tick() changes no state either), so the
+    /// toolbar's 题目 button did nothing. In single/review mode
+    /// there is no session; the placeholder is never used (its
+    /// toolbarRequest stays nil and suiteSession returns nil).
+    @ObservedObject private var observedSession: SuiteSession
+
+    init(exam: Exam, context: ReaderContext) {
+        self.exam = exam
+        self.context = context
+        if case .suite(let session, _, _) = context {
+            _observedSession = ObservedObject(wrappedValue: session)
+        } else {
+            _observedSession = ObservedObject(wrappedValue: SuiteSession(exams: []))
+        }
+    }
+
     @State private var answers: [String: [String]] = [:]
     @State private var showQuestions = false
     @State private var panelHeightFraction: CGFloat = 0.45  // questions panel visible height, fraction of screen (opens at 45%)
@@ -451,7 +473,10 @@ struct ReaderView: View {
 
     private var isReview: Bool { if case .review = context { return true }; return false }
     private var reviewRecord: PracticeRecord? { if case .review(let r) = context { return r }; return nil }
-    private var suiteSession: SuiteSession? { if case .suite(let s, _, _) = context { return s }; return nil }
+    /// The suite session, via the observed object (see above) so the
+    /// view re-renders when its @Published values change. Nil outside
+    /// suite mode.
+    private var suiteSession: SuiteSession? { if case .suite = context { return observedSession }; return nil }
 
     private var timerText: String {
         let s = suiteSession?.remainingSeconds ?? elapsedSeconds
