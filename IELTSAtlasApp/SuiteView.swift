@@ -18,20 +18,83 @@ struct SuiteView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("按 P1 → P2 → P3 各抽一篇，共 60 分钟，计时三篇共享。结束时合并计分。")
-                    .font(.subheadline).foregroundColor(.secondary)
-                Button("随机抽一套（优先未练过）") { startRandomSuite() }
-                    .buttonStyle(.borderedProminent)
-                Button("自选三篇") { showPicker = true }
-                    .buttonStyle(.bordered)
-                if let session = session {
-                    Text("进行中：第 \(session.currentIndex + 1)/3 篇")
+            // A top-level List (not a List nested in a VStack): the
+            // suite records' swipe-to-delete only works reliably when
+            // the List is the root view, the way the history tab is.
+            // A List nested inside the VStack did not reveal the delete
+            // button on swipe. The top controls live in the first
+            // section; the records (unfinished drafts + finished) in
+            // the second, both swipeable.
+            List {
+                Section {
+                    Text("按 P1 → P2 → P3 各抽一篇，共 60 分钟，计时三篇共享。结束时合并计分。")
                         .font(.subheadline).foregroundColor(.secondary)
+                    Button("随机抽一套（优先未练过）") { startRandomSuite() }
+                        .buttonStyle(.borderedProminent)
+                    Button("自选三篇") { showPicker = true }
+                        .buttonStyle(.bordered)
+                    if let session = session {
+                        Text("进行中：第 \(session.currentIndex + 1)/3 篇")
+                            .font(.subheadline).foregroundColor(.secondary)
+                    }
                 }
-                suiteRecordsSection
+                Section("套题记录") {
+                    let drafts = recordStore.sortedSuiteDrafts
+                    let finished = recordStore.suiteRecords
+                    if drafts.isEmpty && finished.isEmpty {
+                        Text("还没有套题记录。做完一套或中途返回后，这里会出现记录。")
+                            .font(.subheadline).foregroundColor(.secondary)
+                    }
+                    ForEach(drafts) { draft in
+                        Button { resumeDraft(draft) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(draft.date, style: .date) 套题练习")
+                                        .font(.body)
+                                    Text("未完成 · 第 \(draft.currentIndex + 1)/\(draft.examIds.count) 篇 · 用时 \(draft.elapsedSeconds / 60) 分 \(draft.elapsedSeconds % 60) 秒")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Text("继续").font(.subheadline).fontWeight(.semibold)
+                                    .foregroundColor(.blue)
+                            }
+                        }
+                        // Same press feedback as the library rows: a plain
+                        // button shows no feedback at all.
+                        .buttonStyle(RowPressButtonStyle())
+                        // Swipe left to discard an unfinished suite.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                recordStore.deleteSuiteDraft(sessionId: draft.sessionId)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                    ForEach(finished) { record in
+                        Button { scoreRecord = record } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(record.examTitle).font(.body)
+                                    Text("\(record.date, style: .date) · 已完成 · 用时 \(record.elapsedSeconds / 60) 分 \(record.elapsedSeconds % 60) 秒")
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Text(record.scoreText).fontWeight(.semibold)
+                            }
+                        }
+                        .buttonStyle(RowPressButtonStyle())
+                        // Swipe left to delete a finished suite record.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                recordStore.deleteRecord(id: record.id)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
             }
-            .padding()
             // The title lives in the navigation bar (inline), like the
             // other three tabs — not as a large title in the content.
             // The old large in-content title sat at a different height
@@ -168,66 +231,6 @@ struct SuiteView: View {
         }.sorted { $0.exam.category < $1.exam.category }
     }
 
-    /// The suite history under the practice buttons: unfinished suites
-    /// (tap to resume where they were left) and finished ones (tap for
-    /// the score breakdown; swipe left to delete).
-    /// A List (not a VStack) so the finished rows get the system's
-    /// swipe-to-delete; it fills the space below the buttons and
-    /// scrolls when there are many records.
-    private var suiteRecordsSection: some View {
-        List {
-            Section("套题记录") {
-                let drafts = recordStore.sortedSuiteDrafts
-                let finished = recordStore.suiteRecords
-                if drafts.isEmpty && finished.isEmpty {
-                    Text("还没有套题记录。做完一套或中途返回后，这里会出现记录。")
-                        .font(.subheadline).foregroundColor(.secondary)
-                }
-                ForEach(drafts) { draft in
-                    Button { resumeDraft(draft) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(draft.date, style: .date) 套题练习")
-                                    .font(.body)
-                                Text("未完成 · 第 \(draft.currentIndex + 1)/\(draft.examIds.count) 篇 · 用时 \(draft.elapsedSeconds / 60) 分 \(draft.elapsedSeconds % 60) 秒")
-                                    .font(.caption).foregroundColor(.secondary)
-                            }
-                            Spacer()
-                            Text("继续").font(.subheadline).fontWeight(.semibold)
-                                .foregroundColor(.blue)
-                        }
-                    }
-                    // Same press feedback as the library rows: a plain
-                    // button shows no feedback at all.
-                    .buttonStyle(RowPressButtonStyle())
-                }
-                ForEach(finished) { record in
-                    Button { scoreRecord = record } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(record.examTitle).font(.body)
-                                Text("\(record.date, style: .date) · 已完成 · 用时 \(record.elapsedSeconds / 60) 分 \(record.elapsedSeconds % 60) 秒")
-                                    .font(.caption).foregroundColor(.secondary)
-                            }
-                            Spacer()
-                            Text(record.scoreText).fontWeight(.semibold)
-                        }
-                    }
-                    .buttonStyle(RowPressButtonStyle())
-                    // Swipe left to delete a finished suite record.
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            recordStore.deleteRecord(id: record.id)
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                    }
-                }
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-    }
 }
 
 extension DateFormatter {

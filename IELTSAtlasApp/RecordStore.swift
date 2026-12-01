@@ -127,6 +127,15 @@ final class RecordStore: ObservableObject {
         }
     }
 
+    /// Discard an unfinished suite draft (swipe-to-delete in the suite
+    /// tab). A draft is not a submitted record, so it has no entry in
+    /// `records` — only the draft file is cleared.
+    func deleteSuiteDraft(sessionId: String) {
+        guard suiteDrafts[sessionId] != nil else { return }
+        suiteDrafts.removeValue(forKey: sessionId)
+        saveSuiteDrafts()
+    }
+
     func bestScore(for examId: String) -> PracticeRecord? {
         records.filter { $0.examId == examId }.max { $0.accuracy < $1.accuracy }
     }
