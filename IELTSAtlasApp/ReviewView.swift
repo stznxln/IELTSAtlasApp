@@ -1,7 +1,7 @@
 // ReviewView.swift — 精读 mode: reopen a finished exam from its record.
 // Passage + your answers + correct answers + explanations inline.
 // No timer, no submit. Implemented by reusing ReaderView in review context.
-// No-op: retry 6 — browser web UI push, trigger a fresh build run.
+// No-op: retry 7 — browser web UI push after re-login, trigger a fresh build run.
 import SwiftUI
 
 struct ReviewView: View {
