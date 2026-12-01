@@ -172,6 +172,14 @@ struct RecordsView: View {
                 // Same press feedback as the library rows: a plain
                 // button in a List shows no feedback at all.
                 .buttonStyle(RowPressButtonStyle())
+                // Swipe left to delete (single and suite records alike).
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) {
+                        recordStore.deleteRecord(id: record.id)
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
             }
         }
     }

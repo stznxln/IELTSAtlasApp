@@ -30,7 +30,6 @@ struct SuiteView: View {
                         .font(.subheadline).foregroundColor(.secondary)
                 }
                 suiteRecordsSection
-                Spacer()
             }
             .padding()
             // The title lives in the navigation bar (inline), like the
@@ -171,51 +170,63 @@ struct SuiteView: View {
 
     /// The suite history under the practice buttons: unfinished suites
     /// (tap to resume where they were left) and finished ones (tap for
-    /// the score breakdown).
+    /// the score breakdown; swipe left to delete).
+    /// A List (not a VStack) so the finished rows get the system's
+    /// swipe-to-delete; it fills the space below the buttons and
+    /// scrolls when there are many records.
     private var suiteRecordsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("套题记录").font(.headline)
-            let drafts = recordStore.sortedSuiteDrafts
-            let finished = recordStore.suiteRecords
-            if drafts.isEmpty && finished.isEmpty {
-                Text("还没有套题记录。做完一套或中途返回后，这里会出现记录。")
-                    .font(.subheadline).foregroundColor(.secondary)
-            }
-            ForEach(drafts) { draft in
-                Button { resumeDraft(draft) } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(draft.date, style: .date) 套题练习")
-                                .font(.body)
-                            Text("未完成 · 第 \(draft.currentIndex + 1)/\(draft.examIds.count) 篇 · 用时 \(draft.elapsedSeconds / 60) 分 \(draft.elapsedSeconds % 60) 秒")
-                                .font(.caption).foregroundColor(.secondary)
+        List {
+            Section("套题记录") {
+                let drafts = recordStore.sortedSuiteDrafts
+                let finished = recordStore.suiteRecords
+                if drafts.isEmpty && finished.isEmpty {
+                    Text("还没有套题记录。做完一套或中途返回后，这里会出现记录。")
+                        .font(.subheadline).foregroundColor(.secondary)
+                }
+                ForEach(drafts) { draft in
+                    Button { resumeDraft(draft) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(draft.date, style: .date) 套题练习")
+                                    .font(.body)
+                                Text("未完成 · 第 \(draft.currentIndex + 1)/\(draft.examIds.count) 篇 · 用时 \(draft.elapsedSeconds / 60) 分 \(draft.elapsedSeconds % 60) 秒")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text("继续").font(.subheadline).fontWeight(.semibold)
+                                .foregroundColor(.blue)
                         }
-                        Spacer()
-                        Text("继续").font(.subheadline).fontWeight(.semibold)
-                            .foregroundColor(.blue)
+                    }
+                    // Same press feedback as the library rows: a plain
+                    // button shows no feedback at all.
+                    .buttonStyle(RowPressButtonStyle())
+                }
+                ForEach(finished) { record in
+                    Button { scoreRecord = record } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(record.examTitle).font(.body)
+                                Text("\(record.date, style: .date) · 已完成 · 用时 \(record.elapsedSeconds / 60) 分 \(record.elapsedSeconds % 60) 秒")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text(record.scoreText).fontWeight(.semibold)
+                        }
+                    }
+                    .buttonStyle(RowPressButtonStyle())
+                    // Swipe left to delete a finished suite record.
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) {
+                            recordStore.deleteRecord(id: record.id)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
                     }
                 }
-                // Same press feedback as the library rows: a plain
-                // button shows no feedback at all.
-                .buttonStyle(RowPressButtonStyle())
-                Divider()
-            }
-            ForEach(finished) { record in
-                Button { scoreRecord = record } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(record.examTitle).font(.body)
-                            Text("\(record.date, style: .date) · 已完成 · 用时 \(record.elapsedSeconds / 60) 分 \(record.elapsedSeconds % 60) 秒")
-                                .font(.caption).foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        Text(record.scoreText).fontWeight(.semibold)
-                    }
-                }
-                .buttonStyle(RowPressButtonStyle())
-                Divider()
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 }
 

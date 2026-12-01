@@ -115,6 +115,18 @@ final class RecordStore: ObservableObject {
         save()
     }
 
+    /// Delete one record by id (swipe-to-delete in the history and in
+    /// the suite tab). Also drops the suite draft with the same id, if
+    /// one exists, so a deleted suite leaves nothing behind.
+    func deleteRecord(id: String) {
+        records.removeAll { $0.id == id }
+        save()
+        if suiteDrafts[id] != nil {
+            suiteDrafts.removeValue(forKey: id)
+            saveSuiteDrafts()
+        }
+    }
+
     func bestScore(for examId: String) -> PracticeRecord? {
         records.filter { $0.examId == examId }.max { $0.accuracy < $1.accuracy }
     }
@@ -131,9 +143,18 @@ final class RecordStore: ObservableObject {
 
     var practisedExamIds: Set<String> { Set(records.map { $0.examId }) }
 
+    /// Clear everything: submitted records AND unfinished drafts.
+    /// Previously only `records` was cleared, so unfinished suites
+    /// (kept in suiteDrafts) still showed in the suite tab's 套题记录
+    /// after "清空全部记录", which looked like the suite records
+    /// had not been cleared.
     func clearAll() {
         records = []
         save()
+        singleDrafts = [:]
+        saveSingleDrafts()
+        suiteDrafts = [:]
+        saveSuiteDrafts()
     }
 
     /// Import records from JSON data, merging by id (no duplicates).
