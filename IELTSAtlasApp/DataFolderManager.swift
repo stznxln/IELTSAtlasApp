@@ -3,11 +3,24 @@
 // drafts) live in Application Support, as before. The user can pick
 // another folder (e.g. one in iCloud Drive) so iCloud Drive syncs the
 // files between devices; the files are moved there and RecordStore
-// reads and writes from the chosen folder instead. The choice is kept
-// as a plain bookmark in UserDefaults: on iOS a folder picked through
-// the document picker already carries access, so no security-scope
-// option is needed when saving the bookmark — that option is macOS
-// only and does not compile for iOS.
+// reads and writes from the chosen folder instead.
+//
+// iOS security-scoped folders — the part that was broken (v37 fix):
+// A folder picked through UIDocumentPickerViewController comes back as
+// a security-scoped URL. Apple's rule ("Providing access to
+// directories", developer.apple.com/documentation/uikit/providing-access-to-directories):
+// before you bookmark such a URL, or touch its contents, call
+// startAccessingSecurityScopedResource(), and call
+// stopAccessingSecurityScopedResource() when done. The old code
+// created the bookmark without ever starting access, so bookmarkData
+// failed and every switch reported "切换失败". The bookmark itself
+// needs no special option on iOS: a bookmark made from a
+// security-scoped URL resolves back into a security-scoped URL
+// (Apple's iOS guide uses .minimalBookmark; .withSecurityScope is
+// macOS-only). Every later read/write must again run inside
+// start/stopAccessing — that is what withDataDirectory(_:) is for.
+// Without it the switch would "succeed" but all reads/writes to the
+// iCloud folder would silently fail and records would come back empty.
 import Foundation
 import SwiftUI
 import UIKit
@@ -34,20 +47,23 @@ final class DataFolderManager: ObservableObject {
     }
 
     /// The directory RecordStore reads and writes. The chosen folder
-    /// when one is set, otherwise Application Support.
+    /// when one is set, otherwise Application Support. The URL alone is
+    /// not enough for a custom folder — file access must go through
+    /// withDataDirectory(_:), which holds security-scoped access.
     var dataDirectory: URL {
         customFolderURL ?? defaultDirectory
     }
 
-    private var customFolderURL: URL? {
+    /// The chosen folder, if one is saved, plus whether its bookmark
+    /// has gone stale (folder moved or renamed since it was picked).
+    private var customFolder: (url: URL, isStale: Bool)? {
         guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
         var isStale = false
         guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale) else { return nil }
-        if isStale, let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-            UserDefaults.standard.set(fresh, forKey: bookmarkKey)
-        }
-        return url
+        return (url, isStale)
     }
+
+    private var customFolderURL: URL? { customFolder?.url }
 
     init() { refresh() }
 
@@ -61,11 +77,32 @@ final class DataFolderManager: ObservableObject {
         }
     }
 
+    /// Run `work` with the data directory, holding security-scoped
+    /// access to a custom folder for the duration. For the default
+    /// folder (inside the sandbox) this is a plain call. A stale
+    /// bookmark is refreshed while access is held.
+    func withDataDirectory<T>(_ work: (URL) -> T) -> T {
+        guard let (url, isStale) = customFolder else { return work(defaultDirectory) }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        if accessing, isStale,
+           let fresh = try? url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(fresh, forKey: bookmarkKey)
+        }
+        return work(url)
+    }
+
     /// Move the data files from `from` to `to`. A file already present
     /// in the destination is left alone — it is the copy another device
     /// already synced there; a file missing there is moved over.
+    /// Holds security-scoped access to whichever side is a custom
+    /// folder; for sandbox folders startAccessing is a harmless no-op.
     private func migrate(from: URL, to: URL) {
         let fm = FileManager.default
+        let fromAccessing = from.startAccessingSecurityScopedResource()
+        defer { if fromAccessing { from.stopAccessingSecurityScopedResource() } }
+        let toAccessing = to.startAccessingSecurityScopedResource()
+        defer { if toAccessing { to.stopAccessingSecurityScopedResource() } }
         try? fm.createDirectory(at: to, withIntermediateDirectories: true)
         for name in Self.dataFileNames {
             let src = from.appendingPathComponent(name)
@@ -77,16 +114,27 @@ final class DataFolderManager: ObservableObject {
     }
 
     /// Point the data at a folder the user picked. Moves the current
-    /// files there and saves the bookmark. Returns false when the
-    /// bookmark could not be saved.
+    /// files there and saves the bookmark. Returns nil on success, or
+    /// a short reason on failure (shown in Profile).
     @discardableResult
-    func useFolder(_ url: URL) -> Bool {
+    func useFolder(_ url: URL) -> String? {
         let oldDir = dataDirectory
-        guard let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) else { return false }
-        UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
+        // The picked URL is security-scoped: access it BEFORE creating
+        // the bookmark, or bookmarkData fails. (This missing call was
+        // the whole "切换失败" bug.)
+        guard url.startAccessingSecurityScopedResource() else {
+            return "系统拒绝访问所选文件夹"
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        do {
+            let bookmark = try url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+            UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
+        } catch {
+            return "无法保存文件夹：\(error.localizedDescription)"
+        }
         migrate(from: oldDir, to: url)
         refresh()
-        return true
+        return nil
     }
 
     /// Go back to Application Support. Moves the files back and clears

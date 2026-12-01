@@ -83,11 +83,11 @@ struct ProfileView: View {
             .sheet(isPresented: $showFolderPicker) {
                 FolderPicker { url in
                     showFolderPicker = false
-                    if dataFolderManager.useFolder(url) {
+                    if let error = dataFolderManager.useFolder(url) {
+                        folderMessage = "切换失败：\(error)"
+                    } else {
                         recordStore.reload()
                         folderMessage = "已切换到“\(dataFolderManager.folderName)”，数据已搬过去。"
-                    } else {
-                        folderMessage = "切换失败，请再试一次。"
                     }
                 } onCancel: {
                     showFolderPicker = false

@@ -14,18 +14,24 @@ final class RecordStore: ObservableObject {
     /// without finishing the suite; cleared when the suite is submitted.
     @Published private(set) var suiteDrafts: [String: SuiteDraft] = [:]
 
-    private var fileURL: URL {
-        let dir = DataFolderManager.shared.dataDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("IELTSAtlasRecords.json")
+    /// Read one data file from the current data folder. The read runs
+    /// inside DataFolderManager.withDataDirectory, which holds
+    /// security-scoped access when the folder is a user-picked one
+    /// (e.g. in iCloud Drive) — without that, reads outside the
+    /// sandbox silently fail and records come back empty.
+    private func readData(named name: String) -> Data? {
+        DataFolderManager.shared.withDataDirectory { dir in
+            try? Data(contentsOf: dir.appendingPathComponent(name))
+        }
     }
 
-    private var singleDraftsURL: URL {
-        DataFolderManager.shared.dataDirectory.appendingPathComponent("IELTSAtlasSingleDrafts.json")
-    }
-
-    private var suiteDraftsURL: URL {
-        DataFolderManager.shared.dataDirectory.appendingPathComponent("IELTSAtlasSuiteDrafts.json")
+    /// Write one data file into the current data folder, same scoped
+    /// access as readData.
+    private func writeData(_ data: Data, named name: String) {
+        DataFolderManager.shared.withDataDirectory { dir in
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        }
     }
 
     init() { load(); loadDrafts() }
@@ -39,27 +45,27 @@ final class RecordStore: ObservableObject {
     }
 
     func load() {
-        guard let data = try? Data(contentsOf: fileURL) else { records = []; return }
+        guard let data = readData(named: "IELTSAtlasRecords.json") else { records = []; return }
         records = (try? JSONDecoder().decode([PracticeRecord].self, from: data)) ?? []
         records.sort { $0.date > $1.date }
     }
 
     private func save() {
         if let data = try? JSONEncoder().encode(records) {
-            try? data.write(to: fileURL, options: .atomic)
+            writeData(data, named: "IELTSAtlasRecords.json")
         }
     }
 
     // MARK: - Drafts
 
     private func loadDrafts() {
-        if let data = try? Data(contentsOf: singleDraftsURL),
+        if let data = readData(named: "IELTSAtlasSingleDrafts.json"),
            let decoded = try? JSONDecoder().decode([String: SingleDraft].self, from: data) {
             singleDrafts = decoded
         } else {
             singleDrafts = [:]
         }
-        if let data = try? Data(contentsOf: suiteDraftsURL),
+        if let data = readData(named: "IELTSAtlasSuiteDrafts.json"),
            let decoded = try? JSONDecoder().decode([String: SuiteDraft].self, from: data) {
             suiteDrafts = decoded
         } else {
@@ -69,13 +75,13 @@ final class RecordStore: ObservableObject {
 
     private func saveSingleDrafts() {
         if let data = try? JSONEncoder().encode(singleDrafts) {
-            try? data.write(to: singleDraftsURL, options: .atomic)
+            writeData(data, named: "IELTSAtlasSingleDrafts.json")
         }
     }
 
     private func saveSuiteDrafts() {
         if let data = try? JSONEncoder().encode(suiteDrafts) {
-            try? data.write(to: suiteDraftsURL, options: .atomic)
+            writeData(data, named: "IELTSAtlasSuiteDrafts.json")
         }
     }
 
