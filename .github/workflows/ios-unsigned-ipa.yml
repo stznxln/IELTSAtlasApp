@@ -107,9 +107,19 @@ jobs:
           test -n "$APP_PATH"
           test -f "$APP_PATH/Exams.json"
           test -f "$APP_PATH/Dictionary.json"
+          # Print .app contents so a future packaging failure is diagnosable
+          # from the log instead of failing silently.
+          echo "--- .app top-level contents ---"
+          ls -la "$APP_PATH"
+          echo "--- top-level PNGs in .app ---"
+          find "$APP_PATH" -maxdepth 1 -name '*.png' -print
           # Media PNGs are copied flat into the .app root (Media is a plain
-          # PBXGroup, not a folder reference), so count them at top level.
-          test "$(find "$APP_PATH" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')" = "4"
+          # PBXGroup, not a folder reference). Check each of the 4 by name
+          # instead of an exact total: the v38 app icon adds its own PNGs,
+          # so the total is no longer 4 (this is what failed attempt #15).
+          for png in p2-high-134-roller-coaster-diagram.png p3-high-156-elephant-communication.png p3-low-175-termite-mound-diagram.png p3-low-54-fish-diagram.png; do
+            test -f "$APP_PATH/$png"
+          done
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           IPA_NAME="IELTSAtlasApp.ipa"
